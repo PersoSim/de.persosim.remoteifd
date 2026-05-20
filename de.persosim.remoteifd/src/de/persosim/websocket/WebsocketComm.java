@@ -25,11 +25,12 @@ import de.persosim.driver.connector.IfdComm;
 import de.persosim.driver.connector.pcsc.PcscListener;
 import de.persosim.simulator.log.PersoSimLogTags;
 import de.persosim.simulator.preferences.PersoSimPreferenceManager;
+import de.persosim.simulator.preferences.PreferenceConstants;
 import de.persosim.simulator.utils.HexString;
 
 public class WebsocketComm implements IfdComm, Runnable
 {
-	public static final String NAME = "WEBSOCKET";
+	public static final String NAME = PreferenceConstants.PREF_COMM_TYPE_WEBSOCKET;
 	private volatile boolean running = false;
 	private String pairingCode;
 	private List<PcscListener> listeners;

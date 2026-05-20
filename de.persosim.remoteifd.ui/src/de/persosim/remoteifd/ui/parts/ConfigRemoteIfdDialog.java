@@ -33,11 +33,11 @@ import org.globaltester.logging.tags.LogLevel;
 import org.globaltester.logging.tags.LogTag;
 
 import de.persosim.driver.connector.ui.parts.ReaderPart;
-import de.persosim.driver.connector.ui.parts.ReaderPart.ReaderType;
 import de.persosim.remoteifd.ui.Activator;
 import de.persosim.remoteifd.ui.PreferenceConstants;
 import de.persosim.simulator.log.PersoSimLogTags;
 import de.persosim.simulator.preferences.PersoSimPreferenceManager;
+import de.persosim.simulator.preferences.PreferenceConstants.ReaderType;
 import de.persosim.websocket.HandshakeResultListener;
 import de.persosim.websocket.RemoteIfdConfigManager;
 import de.persosim.websocket.WebsocketComm;

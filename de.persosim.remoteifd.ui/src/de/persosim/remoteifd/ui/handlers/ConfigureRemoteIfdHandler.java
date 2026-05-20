@@ -1,16 +1,15 @@
 
 package de.persosim.remoteifd.ui.handlers;
 
-import jakarta.inject.Inject;
-
 import org.eclipse.e4.core.di.annotations.Execute;
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.swt.widgets.Shell;
 
 import de.persosim.driver.connector.ui.parts.ReaderPart;
-import de.persosim.driver.connector.ui.parts.ReaderPart.ReaderType;
 import de.persosim.remoteifd.ui.parts.ConfigRemoteIfdDialog;
+import de.persosim.simulator.preferences.PreferenceConstants;
+import jakarta.inject.Inject;
 
 public class ConfigureRemoteIfdHandler {
 
@@ -24,7 +23,7 @@ public class ConfigureRemoteIfdHandler {
 
 		// disable reader while configuring
 		if (readerPart.getObject() instanceof ReaderPart mPart) {
-			mPart.switchReaderType(ReaderType.NONE, null, true);
+			mPart.switchReaderType(PreferenceConstants.ReaderType.NONE, null, true);
 		}
 
 		//configuration dialog
