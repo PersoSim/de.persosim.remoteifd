@@ -41,7 +41,9 @@ public class RemoteIfdHandler
 	@Execute
 	public void execute(MMenuItem menuItem)
 	{
-		boolean isSelected = menuItem.isSelected();
+		boolean isSelected = false;
+		if (menuItem != null)
+			menuItem.isSelected();
 		BasicLogger.log("Remote IFD interface menu entry selected: " + !isSelected, LogLevel.INFO, new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
 		// ID of part as defined in fragment.e4xmi application model
 		MPart readerPart = partService.findPart("de.persosim.driver.connector.ui.parts.reader");
