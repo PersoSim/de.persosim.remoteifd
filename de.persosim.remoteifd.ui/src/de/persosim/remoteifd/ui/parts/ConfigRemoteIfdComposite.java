@@ -48,6 +48,9 @@ public class ConfigRemoteIfdComposite extends Composite {
 	private Spinner spinnerPIN;
 	private Label pinInfo;
 	private Button startPairing;
+	
+	private String pairingPINTooltip = "Enter the paring PIN for the IFD pairing process.";
+	private String ifdNameTooltip = "Enter the IFD name for the IFD pairing process.";
 
 	public ConfigRemoteIfdComposite(Composite parent, int style, EPartService partService, ReaderPart readerPart) {
 		super(parent, style);
@@ -86,6 +89,7 @@ public class ConfigRemoteIfdComposite extends Composite {
 
 		startPairing = new Button(container, SWT.NONE);
 		startPairing.setText(START_PAIRING_TEXT);
+		startPairing.setToolTipText("Start pairing the reader.");
 
 		GridData ifdNameLabelLayoutData = new GridData(SWT.BEGINNING, SWT.CENTER, false, false);
 		ifdNameLabelLayoutData.minimumWidth = 80;
@@ -97,8 +101,10 @@ public class ConfigRemoteIfdComposite extends Composite {
 		Label pinLabel = new Label(container, SWT.NONE);
 		pinLabel.setLayoutData(new GridData(SWT.BEGINNING, SWT.CENTER, false, false));
 		pinLabel.setText("Pairing PIN:");
+		pinLabel.setToolTipText(pairingPINTooltip);
 
 		spinnerPIN = new Spinner(container, SWT.BORDER);
+		spinnerPIN.setToolTipText(pairingPINTooltip);
 		spinnerPIN.setToolTipText("4-digit pairing PIN. If necessary, leading zeros will be prepended.");
 		spinnerPIN.setMinimum(0000);
 		spinnerPIN.setMaximum(9999);
@@ -108,6 +114,7 @@ public class ConfigRemoteIfdComposite extends Composite {
 		Label ifdNameLabel = new Label(container, SWT.NONE);
 		ifdNameLabel.setLayoutData(new GridData(SWT.BEGINNING, SWT.CENTER, false, false));
 		ifdNameLabel.setText("IFD name:");
+		ifdNameLabel.setToolTipText(ifdNameTooltip);
 
 		ifdName = new Text(container, SWT.BORDER);
 
@@ -125,6 +132,7 @@ public class ConfigRemoteIfdComposite extends Composite {
 		ifdName.setText(readerNameFromPrefs);
 		ifdName.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, true));
 		ifdName.setEnabled(true);
+		ifdName.setToolTipText(ifdNameTooltip);
 
 		ifdName.addModifyListener(e -> {
 			if (!ifdName.getText().isEmpty()) {
