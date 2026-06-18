@@ -28,7 +28,6 @@ import org.eclipse.swt.widgets.Text;
 import de.persosim.driver.connector.ui.parts.ReaderPart;
 import de.persosim.remoteifd.ui.Activator;
 import de.persosim.remoteifd.ui.PreferenceConstants;
-import de.persosim.remoteifd.ui.handlers.RemoteIfdHandler;
 import de.persosim.simulator.preferences.PersoSimPreferenceManager;
 import de.persosim.simulator.preferences.PreferenceConstants.ReaderType;
 import de.persosim.websocket.HandshakeResultListener;
@@ -48,7 +47,7 @@ public class ConfigRemoteIfdComposite extends Composite {
 	private Spinner spinnerPIN;
 	private Label pinInfo;
 	private Button startPairing;
-	
+
 	private String pairingPINTooltip = "Enter the paring PIN for the IFD pairing process.";
 	private String ifdNameTooltip = "Enter the IFD name for the IFD pairing process.";
 
@@ -59,9 +58,6 @@ public class ConfigRemoteIfdComposite extends Composite {
 		setLayout(new GridLayout(2, false));
 		createContents(this);
 		refreshTable(certificatesTable);
-
-		RemoteIfdHandler remoteIfdHandler = new RemoteIfdHandler(partService);
-		remoteIfdHandler.execute(null);
 	}
 
 	private void createContents(Composite container) {
@@ -157,6 +153,7 @@ public class ConfigRemoteIfdComposite extends Composite {
 
 			@Override
 			public void widgetDefaultSelected(SelectionEvent e) {
+				// nothing to do
 			}
 		});
 
@@ -166,10 +163,10 @@ public class ConfigRemoteIfdComposite extends Composite {
 				if (pinInfo.getText().isEmpty()) {
 					startPairing.setText(STOP_PAIRING_TEXT);
 
-					readerPart.switchReaderType(ReaderType.NONE, null, false);
-
 					String pairingCode = String.format("%04d", spinnerPIN.getSelection());
 					createCommObject(pairingCode);
+					if (comm.isRunning())
+						comm.stop();
 					comm.start();
 					pinInfo.setText("Pairing is active with PIN: " + pairingCode);
 					ifdName.setEnabled(false);
@@ -181,6 +178,7 @@ public class ConfigRemoteIfdComposite extends Composite {
 
 			@Override
 			public void widgetDefaultSelected(SelectionEvent e) {
+				// nothing to do
 			}
 		});
 	}
@@ -196,7 +194,8 @@ public class ConfigRemoteIfdComposite extends Composite {
 	}
 
 	private void createCommObject(String pairingCode) {
-		comm = new WebsocketComm(pairingCode, Activator.getRemoteIfdConfig(), new HandshakeResultListener() {
+		WebsocketComm.setHaveToCreateNewInstance(true);
+		comm = WebsocketComm.getInstance(pairingCode, Activator.getRemoteIfdConfig(), new HandshakeResultListener() {
 			@Override
 			public void onHandshakeFinished(boolean success) {
 				Display.getDefault().asyncExec(() -> {
@@ -214,6 +213,7 @@ public class ConfigRemoteIfdComposite extends Composite {
 
 			@Override
 			public void onConnectionClosed() {
+				// BasicLogger.log("Connection closed", LogLevel.TRACE);
 			}
 		});
 	}

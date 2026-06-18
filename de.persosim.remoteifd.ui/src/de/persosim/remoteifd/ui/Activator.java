@@ -33,7 +33,7 @@ public class Activator implements BundleActivator {
 
 		provider = type -> {
 		    if ("WEBSOCKET".equals(type) || type == null) {
-		        return new WebsocketComm(null, new EclipseRemoteIfdConfigManager(PLUGIN_ID));
+		        return WebsocketComm.getInstance(null, new EclipseRemoteIfdConfigManager(PLUGIN_ID), null);
 		    }
 		    return null;
 		};
