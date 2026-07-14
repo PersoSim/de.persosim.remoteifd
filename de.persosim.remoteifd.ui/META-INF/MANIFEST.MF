@@ -2,7 +2,7 @@ Manifest-Version: 1.0
 Bundle-ManifestVersion: 2
 Bundle-Name: PersoSim Remote IFD UI
 Bundle-SymbolicName: de.persosim.remoteifd.ui;singleton:=true
-Bundle-Version: 1.6.4.qualifier
+Bundle-Version: 1.6.5.qualifier
 Export-Package: de.persosim.remoteifd.ui.parts
 Bundle-Vendor: secunet Security Networks AG
 Require-Bundle: org.eclipse.swt,
