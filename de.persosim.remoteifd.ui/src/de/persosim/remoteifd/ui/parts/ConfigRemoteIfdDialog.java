@@ -52,6 +52,12 @@ public class ConfigRemoteIfdDialog extends Dialog {
 	@Override
 	protected void configureShell(Shell newShell) {
 		super.configureShell(newShell);
+		// Inherit the typeface of the window that opened this dialog (the PersoSim shells set it). Otherwise the
+		// dialog would use the system font.
+		Shell parent = getParentShell();
+		if (parent != null && !parent.isDisposed()) {
+			newShell.setFont(parent.getFont());
+		}
 		newShell.setText(DIALOG_NAME);
 	}
 }
