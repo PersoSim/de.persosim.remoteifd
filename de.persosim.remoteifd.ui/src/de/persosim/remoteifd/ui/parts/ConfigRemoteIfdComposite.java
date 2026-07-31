@@ -30,6 +30,7 @@ import de.persosim.driver.connector.ui.checkers.ValidatedInput;
 import de.persosim.driver.connector.ui.parts.ReaderPart;
 import de.persosim.remoteifd.ui.Activator;
 import de.persosim.remoteifd.ui.PreferenceConstants;
+import de.persosim.simulator.checkers.FieldCheckResult.State;
 import de.persosim.simulator.checkers.NotEmptyChecker;
 import de.persosim.simulator.preferences.PersoSimPreferenceManager;
 import de.persosim.simulator.preferences.PreferenceConstants.ReaderType;
@@ -142,7 +143,9 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 
 		// One empty cell for the label column, so the message starts below the IFD name field. Spacer
 		// and message leave the layout together, otherwise the following cells would shift while hidden.
-		ifdNameValidation = ValidatedInput.bind(ifdName, new NotEmptyChecker("An IFD name is required."))
+		// A misconfigured technology is an error, not a warning: the simulation cannot be started with it.
+		ifdNameValidation = ValidatedInput.bind(ifdName,
+				new NotEmptyChecker("An IFD name is required.", State.ERROR))
 				.withMessageLabel(ValidatedInput.createMessageLabel(container, 1, 1));
 
 		ifdName.addModifyListener(e -> {
@@ -263,8 +266,8 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 	}
 
 	@Override
-	public boolean isConfigurationValid() {
-		return ifdNameValidation == null || ifdNameValidation.isValid();
+	public State getConfigurationState() {
+		return ifdNameValidation == null ? State.OK : ifdNameValidation.getState();
 	}
 
 	@Override
