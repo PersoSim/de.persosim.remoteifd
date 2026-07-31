@@ -25,16 +25,19 @@ import org.eclipse.swt.widgets.TableColumn;
 import org.eclipse.swt.widgets.TableItem;
 import org.eclipse.swt.widgets.Text;
 
+import de.persosim.driver.connector.ui.checkers.ValidatedConfiguration;
+import de.persosim.driver.connector.ui.checkers.ValidatedInput;
 import de.persosim.driver.connector.ui.parts.ReaderPart;
 import de.persosim.remoteifd.ui.Activator;
 import de.persosim.remoteifd.ui.PreferenceConstants;
+import de.persosim.simulator.checkers.NotEmptyChecker;
 import de.persosim.simulator.preferences.PersoSimPreferenceManager;
 import de.persosim.simulator.preferences.PreferenceConstants.ReaderType;
 import de.persosim.websocket.HandshakeResultListener;
 import de.persosim.websocket.RemoteIfdConfigManager;
 import de.persosim.websocket.WebsocketComm;
 
-public class ConfigRemoteIfdComposite extends Composite {
+public class ConfigRemoteIfdComposite extends Composite implements ValidatedConfiguration {
 
 	private static final String START_PAIRING_TEXT = "Start pairing";
 	private static final String STOP_PAIRING_TEXT = "Stop pairing";
@@ -50,6 +53,11 @@ public class ConfigRemoteIfdComposite extends Composite {
 
 	private String pairingPINTooltip = "Enter the paring PIN for the IFD pairing process.";
 	private String ifdNameTooltip = "Enter the IFD name for the IFD pairing process.";
+
+	/** Validation of the IFD name. An invalid name is not stored in the preferences. */
+	private ValidatedInput ifdNameValidation;
+	/** Notified when the validity of the shown configuration may have changed. */
+	private Runnable validationListener;
 
 	public ConfigRemoteIfdComposite(Composite parent, int style, EPartService partService, ReaderPart readerPart) {
 		super(parent, style);
@@ -126,12 +134,19 @@ public class ConfigRemoteIfdComposite extends Composite {
 		}
 
 		ifdName.setText(readerNameFromPrefs);
-		ifdName.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, true));
+		// Do not grab vertically: otherwise this row absorbs the panel's free height and the validation
+		// message below the field ends up separated from it.
+		ifdName.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
 		ifdName.setEnabled(true);
 		ifdName.setToolTipText(ifdNameTooltip);
 
+		// One empty cell for the label column, so the message starts below the IFD name field. Spacer
+		// and message leave the layout together, otherwise the following cells would shift while hidden.
+		ifdNameValidation = ValidatedInput.bind(ifdName, new NotEmptyChecker("An IFD name is required."))
+				.withMessageLabel(ValidatedInput.createMessageLabel(container, 1, 1));
+
 		ifdName.addModifyListener(e -> {
-			if (!ifdName.getText().isEmpty()) {
+			if (ifdNameValidation.isValid()) {
 				PersoSimPreferenceManager.storePreference(PreferenceConstants.READER_NAME_PREFERENCE,
 						ifdName.getText());
 			}
@@ -245,5 +260,24 @@ public class ConfigRemoteIfdComposite extends Composite {
 
 	public void disposePairing() {
 		stopPairing();
+	}
+
+	@Override
+	public boolean isConfigurationValid() {
+		return ifdNameValidation == null || ifdNameValidation.isValid();
+	}
+
+	@Override
+	public void setValidationListener(Runnable listener) {
+		this.validationListener = listener;
+		if (ifdNameValidation != null) {
+			ifdNameValidation.setValidationListener(this::notifyValidationListener);
+		}
+	}
+
+	private void notifyValidationListener() {
+		if (validationListener != null) {
+			validationListener.run();
+		}
 	}
 }
