@@ -185,6 +185,10 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 					createCommObject(pairingCode);
 					if (comm.isRunning())
 						comm.stop();
+					// This comm is started here and not through IfdConnector.connect, which would set
+					// the PCSC listeners. Without them the connected app gets IFD_NOT_SUPPORTED for every
+					// PCSC call (e.g. when asking for the reader's PACE capabilities), so attach them.
+					readerPart.attachPcscListeners(comm);
 					comm.start();
 					pinInfo.setText("Pairing is active with PIN: " + pairingCode);
 					ifdName.setEnabled(false);
