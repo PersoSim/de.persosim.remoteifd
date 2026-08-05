@@ -1,9 +1,15 @@
 package de.persosim.remoteifd.ui.parts;
 
 import java.net.InetAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
+import java.net.SocketException;
 import java.net.UnknownHostException;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import org.eclipse.e4.ui.workbench.modeling.EPartService;
@@ -25,6 +31,12 @@ import org.eclipse.swt.widgets.TableColumn;
 import org.eclipse.swt.widgets.TableItem;
 import org.eclipse.swt.widgets.Text;
 
+import org.globaltester.logging.BasicLogger;
+import org.globaltester.logging.tags.LogLevel;
+import org.globaltester.logging.tags.LogTag;
+
+import de.persosim.driver.connector.ui.checkers.CheckableTechnology;
+import de.persosim.driver.connector.ui.checkers.ConnectionChecks;
 import de.persosim.driver.connector.ui.checkers.ValidatedConfiguration;
 import de.persosim.driver.connector.ui.checkers.ValidatedInput;
 import de.persosim.driver.connector.ui.parts.ReaderPart;
@@ -32,13 +44,14 @@ import de.persosim.remoteifd.ui.Activator;
 import de.persosim.remoteifd.ui.PreferenceConstants;
 import de.persosim.simulator.checkers.FieldCheckResult.State;
 import de.persosim.simulator.checkers.NotEmptyChecker;
+import de.persosim.simulator.log.PersoSimLogTags;
 import de.persosim.simulator.preferences.PersoSimPreferenceManager;
 import de.persosim.simulator.preferences.PreferenceConstants.ReaderType;
 import de.persosim.websocket.HandshakeResultListener;
 import de.persosim.websocket.RemoteIfdConfigManager;
 import de.persosim.websocket.WebsocketComm;
 
-public class ConfigRemoteIfdComposite extends Composite implements ValidatedConfiguration {
+public class ConfigRemoteIfdComposite extends Composite implements ValidatedConfiguration, CheckableTechnology {
 
 	private static final String START_PAIRING_TEXT = "Start pairing";
 	private static final String STOP_PAIRING_TEXT = "Stop pairing";
@@ -57,6 +70,17 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 
 	/** Validation of the IFD name. An invalid name is not stored in the preferences. */
 	private ValidatedInput ifdNameValidation;
+	/** Runs the pre-start checks of this technology. */
+	private Button buttonCheck;
+	/** Shows whether a paired device exists: green with one, red without. */
+	private Label pairingStatus;
+	/** Shows the interfaces the reader would be announced on, below {@link #pairingStatus}. */
+	private Label announceStatus;
+	/** Hides both result rows. Kept to be able to cancel a pending timer with it. */
+	private final Runnable hideStatus = () -> {
+		ValidatedInput.showMessage(pairingStatus, "", null);
+		ValidatedInput.showMessage(announceStatus, "", null);
+	};
 	/** Notified when the validity of the shown configuration may have changed. */
 	private Runnable validationListener;
 
@@ -155,6 +179,21 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 			}
 		});
 
+		// "Check" for what can be established before starting: a paired device and a network interface to
+		// announce on. PersoSim itself is the server here (a free TCP port is picked at start), so there is
+		// no port to probe.
+		buttonCheck = new Button(container, SWT.PUSH);
+		buttonCheck.setText("Check");
+		buttonCheck.setToolTipText("Check whether a paired device exists and where the reader would be announced.");
+		GridData checkData = new GridData(SWT.RIGHT, SWT.CENTER, false, false);
+		checkData.horizontalSpan = 2;
+		buttonCheck.setLayoutData(checkData);
+		buttonCheck.addListener(SWT.Selection, e -> runChecks());
+
+		// The two results, one below the other, aligned with the field column.
+		pairingStatus = ValidatedInput.createMessageLabel(container, 1, 1);
+		announceStatus = ValidatedInput.createMessageLabel(container, 1, 1);
+
 		delete.addSelectionListener(new SelectionListener() {
 			@Override
 			public void widgetSelected(SelectionEvent e) {
@@ -238,6 +277,84 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 				// BasicLogger.log("Connection closed", LogLevel.TRACE);
 			}
 		});
+	}
+
+	/**
+	 * Runs the checks of the "Check" button. Unlike the other technologies there is no port to probe
+	 * (PersoSim is the server here and picks a free port when it starts), so the two preconditions for a
+	 * session are checked:
+	 * <ul>
+	 * <li>Pairing: without a paired certificate {@code DefaultHandshaker} rejects every normal
+	 * connection, so only pairing itself would be possible.</li>
+	 * <li>Announcement: the {@code Announcer} broadcasts on the local interfaces. Without a
+	 * broadcast-capable one up and running the app never sees the reader.</li>
+	 * </ul>
+	 * Both results are shown one below the other in their own colour and disappear after
+	 * {@value ConnectionChecks#STATUS_TIMEOUT_MS} ms. Pressing again clears them and checks anew. Neither
+	 * check can prove that the app is in the same subnet or that a firewall lets the traffic through.
+	 */
+	private void runChecks() {
+		checkTechnology(false);
+	}
+
+	@Override
+	public boolean checkTechnology(boolean keepMessagesOnFailure) {
+		getDisplay().timerExec(-1, hideStatus);
+		hideStatus.run();
+
+		RemoteIfdConfigManager config = Activator.getRemoteIfdConfig();
+		boolean pairedOk = false;
+		if (config == null) {
+			ConnectionChecks.showResult(pairingStatus, "Cannot read the pairing store.", false, logTag());
+		} else {
+			int paired = config.getPairedCertificates().size();
+			pairedOk = paired > 0;
+			ConnectionChecks.showResult(pairingStatus,
+					paired == 0 ? "No paired device: pair a device before starting the simulation."
+							: paired + (paired == 1 ? " paired device available." : " paired devices available."),
+					pairedOk, logTag());
+		}
+
+		List<String> broadcasts = broadcastAddresses();
+		ConnectionChecks.showResult(announceStatus,
+				broadcasts.isEmpty() ? "No network interface to announce the reader on."
+						: "Announcing on " + String.join(", ", broadcasts) + ".",
+				!broadcasts.isEmpty(), logTag());
+
+		boolean allOk = pairedOk && !broadcasts.isEmpty();
+		if (!keepMessagesOnFailure || allOk) {
+			getDisplay().timerExec(ConnectionChecks.STATUS_TIMEOUT_MS, hideStatus);
+		}
+		return allOk;
+	}
+
+	/** @return the log tag of this technology, so a check result is filed under Remote IFD. */
+	private static LogTag logTag() {
+		return new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID);
+	}
+
+	/**
+	 * @return the broadcast addresses the announcement would reach, as "&lt;interface&gt;
+	 *         &lt;broadcast&gt;", or empty when no interface is up and broadcast-capable
+	 */
+	private static List<String> broadcastAddresses() {
+		List<String> found = new ArrayList<>();
+		try {
+			for (NetworkInterface nic : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+				if (nic.isLoopback() || !nic.isUp()) {
+					continue;
+				}
+				for (InterfaceAddress address : nic.getInterfaceAddresses()) {
+					if (address.getBroadcast() != null) {
+						found.add(nic.getName() + " " + address.getBroadcast().getHostAddress());
+					}
+				}
+			}
+		} catch (SocketException e) {
+			BasicLogger.logException("Cannot list the network interfaces for the announcement", e, LogLevel.INFO,
+					new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
+		}
+		return found;
 	}
 
 	protected void refreshTable(Table certificatesTable) {
