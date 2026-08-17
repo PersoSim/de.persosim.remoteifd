@@ -30,7 +30,6 @@ import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.TableColumn;
 import org.eclipse.swt.widgets.TableItem;
 import org.eclipse.swt.widgets.Text;
-
 import org.globaltester.logging.BasicLogger;
 import org.globaltester.logging.tags.LogLevel;
 import org.globaltester.logging.tags.LogTag;
@@ -46,7 +45,6 @@ import de.persosim.simulator.checkers.FieldCheckResult.State;
 import de.persosim.simulator.checkers.NotEmptyChecker;
 import de.persosim.simulator.log.PersoSimLogTags;
 import de.persosim.simulator.preferences.PersoSimPreferenceManager;
-import de.persosim.simulator.preferences.PreferenceConstants.ReaderType;
 import de.persosim.websocket.HandshakeResultListener;
 import de.persosim.websocket.RemoteIfdConfigManager;
 import de.persosim.websocket.WebsocketComm;
