@@ -24,7 +24,6 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Menu;
 import org.eclipse.swt.widgets.MenuItem;
-import org.eclipse.swt.widgets.MessageBox;
 import org.eclipse.swt.widgets.Spinner;
 import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.TableColumn;
@@ -34,6 +33,7 @@ import org.globaltester.logging.BasicLogger;
 import org.globaltester.logging.tags.LogLevel;
 import org.globaltester.logging.tags.LogTag;
 
+import de.persosim.driver.connector.ui.theme.ThemedMessageDialog;
 import de.persosim.driver.connector.ui.checkers.CheckableTechnology;
 import de.persosim.driver.connector.ui.checkers.ConnectionChecks;
 import de.persosim.driver.connector.ui.checkers.ValidatedConfiguration;
@@ -258,10 +258,14 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 			@Override
 			public void onHandshakeFinished(boolean success) {
 				Display.getDefault().asyncExec(() -> {
-					MessageBox mb = new MessageBox(getShell(), success ? SWT.ICON_INFORMATION : SWT.ICON_ERROR);
-					mb.setMessage(success ? "Pairing successful" : "Pairing failed");
-					mb.setText(success ? "Pairing successful" : "Pairing failed");
-					mb.open();
+					// The application's own dialog, so the result carries the colour scheme and English
+					// buttons like every other message.
+					String pairingResult = success ? "Pairing successful" : "Pairing failed";
+					if (success) {
+						ThemedMessageDialog.openInformation(getShell(), pairingResult, pairingResult);
+					} else {
+						ThemedMessageDialog.openError(getShell(), pairingResult, pairingResult);
+					}
 
 					refreshTable(certificatesTable);
 					startPairing.setText(START_PAIRING_TEXT);

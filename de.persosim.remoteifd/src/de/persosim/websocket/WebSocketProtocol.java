@@ -61,9 +61,28 @@ public class WebSocketProtocol
 										BasicLogger.log("Sleeping of icc polling thread interrupted. " + e.getMessage(), LogLevel.INFO, new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
 										Thread.currentThread().interrupt();
 									}
-									if (messageHandler.isIccAvailable() != lastIccState) {
-										lastIccState = !lastIccState;
-										writeFrame(createBasicFrame(Opcode.TEXT, messageHandler.getStatusMessage().getBytes(StandardCharsets.UTF_8)));
+									try {
+										if (messageHandler.isIccAvailable() != lastIccState) {
+											byte[] statusMessage = statusMessageBytes(messageHandler);
+											if (statusMessage == null) {
+												// No protocol negotiated yet, so there is no message to report the
+												// change in. The state is not remembered, so the change is sent
+												// once a protocol is there.
+												BasicLogger.log(
+														"Card status changed while no IFD protocol is negotiated, no status message sent",
+														LogLevel.DEBUG, new LogTag(BasicLogger.LOG_TAG_TAG_ID,
+																PersoSimLogTags.REMOTE_IFD_TAG_ID));
+											}
+											else {
+												lastIccState = !lastIccState;
+												writeFrame(createBasicFrame(Opcode.TEXT, statusMessage));
+											}
+										}
+									}
+									catch (RuntimeException e) {
+										// A transient state of the connection must not kill the polling thread.
+										// It is the only one reporting a card change.
+										BasicLogger.logException("polling the card status failed", e, LogLevel.WARN);
 									}
 								}
 							}
@@ -155,6 +174,16 @@ public class WebSocketProtocol
 				writeFrame(createBasicFrame(Opcode.CLOSE));
 				return ConnectionState.CLOSED;
 		}
+	}
+
+	/**
+	 * @param messageHandler the handler asked for the message
+	 * @return the IFD_STATUS message as UTF-8 bytes, or {@code null} while no IFD protocol has been negotiated
+	 *         ({@code DefaultMessageHandler} has no protocol to build it with then)
+	 */
+	static byte[] statusMessageBytes(MessageHandler messageHandler) {
+		String statusMessage = messageHandler == null ? null : messageHandler.getStatusMessage();
+		return statusMessage == null ? null : statusMessage.getBytes(StandardCharsets.UTF_8);
 	}
 
 	private Frame createBasicFrame(Opcode opcode, byte[] payload)

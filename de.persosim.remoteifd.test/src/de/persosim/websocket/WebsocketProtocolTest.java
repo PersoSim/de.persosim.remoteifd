@@ -1,6 +1,8 @@
 package de.persosim.websocket;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -30,6 +32,50 @@ public class WebsocketProtocolTest {
 		return new String(value);
 	}
 	
+	/**
+	 * A handler with a status message: the polling thread sends exactly its UTF-8 bytes.
+	 */
+	@Test
+	public void testStatusMessageOfHandlerIsSent() {
+		byte[] bytes = WebSocketProtocol.statusMessageBytes(new StatusMessageHandler("{\"msg\":\"IFDStatus\"}"));
+		assertArrayEquals("{\"msg\":\"IFDStatus\"}".getBytes(StandardCharsets.UTF_8), bytes);
+	}
+
+	/**
+	 * While no IFD protocol is negotiated, the handler has no status message: nothing is sent, and the polling
+	 * thread must not die with a NullPointerException.
+	 */
+	@Test
+	public void testNoStatusMessageIsNotSent() {
+		assertNull(WebSocketProtocol.statusMessageBytes(new StatusMessageHandler(null)));
+		assertNull(WebSocketProtocol.statusMessageBytes(null));
+	}
+
+	/** A handler that answers with the given status message (or none at all). */
+	private static class StatusMessageHandler implements MessageHandler {
+
+		private final String statusMessage;
+
+		StatusMessageHandler(String statusMessage) {
+			this.statusMessage = statusMessage;
+		}
+
+		@Override
+		public String message(String incomingMessage) {
+			return null;
+		}
+
+		@Override
+		public boolean isIccAvailable() {
+			return true;
+		}
+
+		@Override
+		public String getStatusMessage() {
+			return statusMessage;
+		}
+	}
+
 	@Test
 	public void testMaxShort() {
 		testMessage(getStringOfLength(Short.MAX_VALUE));
