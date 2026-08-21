@@ -34,7 +34,13 @@ public class WebsocketComm implements IfdComm, Runnable {
 	public static final String NAME = PreferenceConstants.PREF_COMM_TYPE_WEBSOCKET;
 	private volatile boolean running = false;
 	private String pairingCode;
-	private List<PcscListener> listeners;
+	/**
+	 * The caller's list ({@link #setListeners(List)}), not copied: a listener registered later
+	 * ({@code IfdConnectorImpl.addListener} adds to this very list) has to be seen here, otherwise a PCSC call is
+	 * answered with {@code IFD_NOT_SUPPORTED}. Volatile, because it is written by the thread that equips this comm
+	 * and read by the one that accepts a connection.
+	 */
+	private volatile List<PcscListener> listeners;
 	private Thread serverThread;
 	private ServerSocket serverSocket;
 	private Socket client;

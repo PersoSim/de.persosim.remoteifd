@@ -66,7 +66,8 @@ public class DefaultMessageHandler implements MessageHandler, ContextProvider
 	private static final byte CCID_FUNCTION_ESTABLISH_PACE_CHANNEL = 2;
 
 	String contextHandle = "PersoSimContextHandle";
-	private List<PcscListener> listeners;
+	/** The caller's list, see {@code WebsocketComm.listeners}: iterated as a snapshot, never copied here. */
+	private final List<PcscListener> listeners;
 	UnsignedInteger lun = new UnsignedInteger(1);
 
 	private RemoteIfdConfigManager remoteIfdConfig;
@@ -362,8 +363,10 @@ public class DefaultMessageHandler implements MessageHandler, ContextProvider
 	private PcscCallResult doPcsc(PcscCallData callData)
 	{
 		PcscCallResult result = null;
-		if (listeners != null) {
-			for (PcscListener listener : listeners) {
+		// A snapshot per call: the list belongs to the caller and may grow while this thread walks it.
+		List<PcscListener> current = listeners;
+		if (current != null && !current.isEmpty()) {
+			for (PcscListener listener : new ArrayList<>(current)) {
 				try {
 					PcscCallResult currentResult = listener.processPcscCall(callData);
 					if (result == null && currentResult != null) {
@@ -378,6 +381,9 @@ public class DefaultMessageHandler implements MessageHandler, ContextProvider
 			}
 		}
 		else {
+			// An empty list is reported as well: to the app it looks like "no listeners" (every PCSC call is
+			// answered with IFD_NOT_SUPPORTED, 0x266), and without this log entry a pairing session without
+			// listeners is hard to diagnose.
 			BasicLogger.log("No PCSC listeners registered!", LogLevel.WARN, new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
 		}
 		if (result == null) {
