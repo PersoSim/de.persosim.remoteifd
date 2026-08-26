@@ -11,6 +11,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
+import java.io.IOException;
 import org.junit.Test;
 
 import de.persosim.simulator.utils.Utils;
@@ -49,6 +50,34 @@ public class WebsocketProtocolTest {
 	public void testNoStatusMessageIsNotSent() {
 		assertNull(WebSocketProtocol.statusMessageBytes(new StatusMessageHandler(null)));
 		assertNull(WebSocketProtocol.statusMessageBytes(null));
+	}
+
+	/**
+	 * A connection that was shut down writes nothing. This is the ordinary end of a session (a
+	 * pairing closes right after it succeeded). Otherwise the card-status polling thread writes into the dead
+	 * channel and reports an error once per successful pairing.
+	 */
+	@Test
+	public void testAShutDownConnectionWritesNothing() throws IOException {
+		ByteArrayOutputStream written = new ByteArrayOutputStream();
+		WebSocketProtocol protocol = new WebSocketProtocol(new ByteArrayInputStream(new byte[0]), written,
+				new StatusMessageHandler("{\"msg\":\"IFDStatus\"}"), handshakeNullHandler);
+
+		protocol.shutdown();
+		// The connection ran its course, so handleConnection returns without writing into the closed channel.
+		protocol.handleConnection();
+
+		assertEquals("nothing may be written into a closed connection", 0, written.size());
+	}
+
+	/** Shutting down twice, or without a connection ever running, is harmless. */
+	@Test
+	public void testShutdownIsIdempotent() {
+		WebSocketProtocol protocol = new WebSocketProtocol(new ByteArrayInputStream(new byte[0]),
+				new ByteArrayOutputStream(), new StatusMessageHandler(null), handshakeNullHandler);
+
+		protocol.shutdown();
+		protocol.shutdown();
 	}
 
 	/** A handler that answers with the given status message (or none at all). */

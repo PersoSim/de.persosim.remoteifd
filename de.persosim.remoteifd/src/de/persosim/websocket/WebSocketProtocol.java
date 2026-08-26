@@ -27,6 +27,16 @@ public class WebSocketProtocol
 
 	private Frame joinedFrame = null;
 
+	/**
+	 * {@code true} once this connection is over, either because the peer closed it or because our own side stopped
+	 * the comm ({@link #shutdown()}). Read and written by the connection thread and by the card-status polling
+	 * thread, hence volatile.
+	 */
+	private volatile boolean connectionClosed;
+
+	/** The card-status polling thread of this connection, so {@link #shutdown()} can end it. */
+	private volatile Thread iccPollingThread;
+
 	public WebSocketProtocol(InputStream inputStream, OutputStream outputStream, MessageHandler messageHandler, HandshakeHandler handshakeHandler)
 	{
 		this.inputStream = new DataInputStream(inputStream);
@@ -38,21 +48,20 @@ public class WebSocketProtocol
 	public void handleConnection()
 	{
 		ConnectionState connectionState = ConnectionState.NEW;
-		Thread iccPollingThread = null;
 
 		while (true) {
 			switch (connectionState) {
 				case NEW:
 					if (handshakeHandler.handle()) {
 						connectionState = ConnectionState.ESTABLISHED;
-						iccPollingThread = new Thread(new Runnable() {
+						Thread polling = new Thread(new Runnable() {
 
 							private boolean lastIccState;
 
 							@Override
 							public void run()
 							{
-								while (!Thread.interrupted()) {
+								while (!Thread.interrupted() && !connectionClosed) {
 									try {
 										Thread.sleep(1000);
 									}
@@ -73,7 +82,10 @@ public class WebSocketProtocol
 														LogLevel.DEBUG, new LogTag(BasicLogger.LOG_TAG_TAG_ID,
 																PersoSimLogTags.REMOTE_IFD_TAG_ID));
 											}
-											else {
+											else if (!connectionClosed) {
+												// Skip a connection that is already gone: the session can end
+												// between two checks, and a card change that cannot be reported
+												// into a closed channel is not worth a log message.
 												lastIccState = !lastIccState;
 												writeFrame(createBasicFrame(Opcode.TEXT, statusMessage));
 											}
@@ -87,7 +99,8 @@ public class WebSocketProtocol
 								}
 							}
 						});
-						iccPollingThread.start();
+						iccPollingThread = polling;
+						polling.start();
 					}
 
 					break;
@@ -136,9 +149,7 @@ public class WebSocketProtocol
 
 					break;
 				case CLOSED:
-					if (iccPollingThread != null) {
-						iccPollingThread.interrupt();
-					}
+					shutdown();
 					return;
 				default:
 					break;
@@ -211,8 +222,29 @@ public class WebSocketProtocol
 		return null;
 	}
 
+	/**
+	 * Ends this connection's own threads and marks it as closed, so nothing writes into it afterwards.
+	 * <p>
+	 * Called when the state machine reaches {@code CLOSED} and by {@code WebsocketComm.stop()}. The comm closes the
+	 * socket from the outside (this ends a pairing session, which closes right after it succeeded). Without this
+	 * call the card-status polling thread would run into the dead channel and report the failure as an error.
+	 */
+	public void shutdown()
+	{
+		connectionClosed = true;
+		Thread polling = iccPollingThread;
+		if (polling != null) {
+			polling.interrupt();
+		}
+	}
+
 	private void writeFrame(Frame frame)
 	{
+		if (connectionClosed) {
+			BasicLogger.log("Connection is closed, frame not written: " + frame, LogLevel.DEBUG,
+					new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
+			return;
+		}
 		BasicLogger.log("Writing frame: " + frame, LogLevel.TRACE, new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
 
 		StringBuilder logMessage = new StringBuilder();
@@ -228,7 +260,13 @@ public class WebSocketProtocol
 
 		}
 		catch (IOException e) {
-			BasicLogger.logException("Writing a frame failed", e, LogLevel.ERROR, new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
+			// The channel is unusable from here on, whatever the reason, so nothing else may write to it.
+			connectionClosed = true;
+			// A write that fails because the connection went away is the ordinary end of a session (the peer
+			// closed, or our own side stopped the comm): that is a DEBUG line, not an error. Only a failure on
+			// a channel nobody had closed is worth reporting.
+			BasicLogger.logException("Writing a frame failed, the connection is gone", e, LogLevel.DEBUG,
+					new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
 		}
 	}
 

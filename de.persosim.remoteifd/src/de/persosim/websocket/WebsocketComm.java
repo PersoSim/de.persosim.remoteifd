@@ -42,6 +42,8 @@ public class WebsocketComm implements IfdComm, Runnable {
 	 */
 	private volatile List<PcscListener> listeners;
 	private Thread serverThread;
+	/** The connection that is running right now, so {@link #stop()} can end it cleanly; {@code null} if none. */
+	private volatile WebSocketProtocol currentWebSocket;
 	private ServerSocket serverSocket;
 	private Socket client;
 	private RemoteIfdConfigManager remoteIfdConfig;
@@ -104,6 +106,13 @@ public class WebsocketComm implements IfdComm, Runnable {
 		BasicLogger.log("WebsocketComm stopping", LogLevel.DEBUG,
 				new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
 		running = false;
+		// First tell the running connection that it is over, then close the socket underneath it: otherwise
+		// its card-status polling thread writes into a dead channel and reports that as a failure (a pairing
+		// session closes right after it succeeded, so that was one error line per successful pairing).
+		WebSocketProtocol websocket = currentWebSocket;
+		if (websocket != null) {
+			websocket.shutdown();
+		}
 		if (serverThread != null) {
 			serverThread.interrupt();
 		}
@@ -238,8 +247,15 @@ public class WebsocketComm implements IfdComm, Runnable {
 
 	private void handleWebSocketCommunication(TlsHandshaker handshaker) {
 		WebSocketProtocol websocket = getWebSocketProtocol(handshaker);
-		websocket.handleConnection();
-		handshaker.closeConnection();
+		// Remembered while it runs, so stop() can tell it that this connection is over (see stop()).
+		currentWebSocket = websocket;
+		try {
+			websocket.handleConnection();
+		}
+		finally {
+			currentWebSocket = null;
+			handshaker.closeConnection();
+		}
 	}
 
 	private WebSocketProtocol getWebSocketProtocol(TlsHandshaker handshaker) {

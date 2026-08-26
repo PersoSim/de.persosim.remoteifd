@@ -52,6 +52,9 @@ import de.persosim.websocket.WebsocketComm;
 public class ConfigRemoteIfdComposite extends Composite implements ValidatedConfiguration, CheckableTechnology {
 
 	private static final String START_PAIRING_TEXT = "Start pairing";
+
+	/** Title of the dialog reporting the pairing result: the technology, not the result itself. */
+	private static final String PAIRING_DIALOG_TITLE = "Remote IFD";
 	private static final String STOP_PAIRING_TEXT = "Stop pairing";
 
 	private final ReaderPart readerPart;
@@ -258,13 +261,14 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 			@Override
 			public void onHandshakeFinished(boolean success) {
 				Display.getDefault().asyncExec(() -> {
-					// The application's own dialog, so the result carries the colour scheme and English
-					// buttons like every other message.
+					// The application's own dialog, so the result follows the colour scheme and has English
+					// buttons like every other message. The title names the technology, the message the
+					// result. Repeating the result in the title would only make the window wider.
 					String pairingResult = success ? "Pairing successful" : "Pairing failed";
 					if (success) {
-						ThemedMessageDialog.openInformation(getShell(), pairingResult, pairingResult);
+						ThemedMessageDialog.openInformation(getShell(), PAIRING_DIALOG_TITLE, pairingResult);
 					} else {
-						ThemedMessageDialog.openError(getShell(), pairingResult, pairingResult);
+						ThemedMessageDialog.openError(getShell(), PAIRING_DIALOG_TITLE, pairingResult);
 					}
 
 					refreshTable(certificatesTable);
