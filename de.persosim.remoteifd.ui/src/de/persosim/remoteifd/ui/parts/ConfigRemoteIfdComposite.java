@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.events.SelectionEvent;
 import org.eclipse.swt.events.SelectionListener;
 import org.eclipse.swt.layout.GridData;
@@ -23,7 +24,6 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Menu;
 import org.eclipse.swt.widgets.MenuItem;
-import org.eclipse.swt.widgets.Spinner;
 import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.TableColumn;
 import org.eclipse.swt.widgets.TableItem;
@@ -59,6 +59,25 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 	/** So the name column stays visible even with an empty list, in pixels. */
 	private static final int MIN_NAME_COLUMN_WIDTH = 90;
 
+	/** What the PIN field says about itself. */
+	private static final String PAIRING_PIN_TOOLTIP = "4-digit pairing PIN. If necessary, leading zeros will be prepended.";
+
+	/** How many digits the pairing PIN has. */
+	private static final int PAIRING_PIN_DIGITS = 4;
+
+	/** The pairing PIN a fresh panel offers. */
+	private static final int DEFAULT_PAIRING_PIN = 1234;
+
+	/** The lowest and the highest pairing PIN. A step never leaves this range. */
+	private static final int MIN_PAIRING_PIN = 0;
+	private static final int MAX_PAIRING_PIN = 9999;
+
+	/** How wide one of the two step buttons is, in pixels. The platform keeps its own minimum. */
+	private static final int STEP_BUTTON_WIDTH = 22;
+
+	/** What a field needs beyond its digits: the border, the caret and a little air, in pixels. */
+	private static final int DIGIT_FIELD_PADDING = 16;
+
 	/** So the certificate column never disappears entirely, in pixels. */
 	private static final int MIN_CERTIFICATE_COLUMN_WIDTH = 60;
 
@@ -73,7 +92,8 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 	private WebsocketComm comm;
 	private Text ifdName;
 	private Table certificatesTable;
-	private Spinner spinnerPIN;
+	/** The pairing PIN, entered digit by digit and stepped by the two arrow buttons next to it. */
+	private Text pinText;
 	private Label pinInfo;
 
 	/** The entry the context menu was opened over; {@code null} while it was not opened over one. */
@@ -136,6 +156,72 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 		}
 	}
 
+	/**
+	 * One of the two buttons that step the pairing PIN, as high as the field next to it.
+	 *
+	 * @param direction
+	 *            {@link SWT#UP} or {@link SWT#DOWN}, which arrow the button shows
+	 * @param step
+	 *            what a press adds to the PIN
+	 */
+	private void createStepButton(Composite parent, int direction, int step) {
+		Button button = new Button(parent, SWT.ARROW | direction);
+		button.setToolTipText(step > 0 ? "One higher." : "One lower.");
+		GridData data = new GridData(SWT.BEGINNING, SWT.FILL, false, true);
+		data.widthHint = STEP_BUTTON_WIDTH;
+		button.setLayoutData(data);
+		button.addListener(SWT.Selection, event -> stepPairingPin(step));
+	}
+
+	/** Steps the shown PIN and leaves the caret behind the value, as entering it would. */
+	private void stepPairingPin(int step) {
+		pinText.setText(String.valueOf(stepped(pairingPin(), step)));
+		pinText.setSelection(pinText.getCharCount());
+	}
+
+	/** The shown pairing PIN as a number. */
+	private int pairingPin() {
+		return pairingPinOf(pinText.getText());
+	}
+
+	/**
+	 * The PIN a field content stands for: its digits as a number, an empty or unreadable content as
+	 * {@link #MIN_PAIRING_PIN}.
+	 */
+	static int pairingPinOf(String text) {
+		if (text == null || text.isBlank() || !isDigitsOnly(text.strip())) {
+			return MIN_PAIRING_PIN;
+		}
+		return stepped(Integer.parseInt(text.strip()), 0);
+	}
+
+	/** What a step yields, never leaving the range the PIN has. */
+	static int stepped(int value, int step) {
+		return Math.max(MIN_PAIRING_PIN, Math.min(MAX_PAIRING_PIN, value + step));
+	}
+
+	/** Whether a text consists of digits only. The empty text does (that is a deletion). */
+	static boolean isDigitsOnly(String text) {
+		for (int index = 0; index < text.length(); index++) {
+			if (!Character.isDigit(text.charAt(index))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** The width a field needs for its digits, computed with the font the field draws with. */
+	private static int digitFieldWidth(Text field) {
+		GC gc = new GC(field);
+		try {
+			gc.setFont(field.getFont());
+			return gc.textExtent("0".repeat(PAIRING_PIN_DIGITS)).x + DIGIT_FIELD_PADDING;
+		} finally {
+			gc.dispose();
+		}
+	}
+
+
 	private void createContents(Composite container) {
 		certificatesTable = new Table(container, SWT.MULTI | SWT.BORDER | SWT.V_SCROLL | SWT.H_SCROLL);
 		GridData layoutData = new GridData();
@@ -148,10 +234,12 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 		layoutData.minimumWidth = 400;
 		certificatesTable.setLayoutData(layoutData);
 
-		TableColumn colName = new TableColumn(certificatesTable, SWT.RIGHT);
+		// Both columns left-aligned, explicitly on every platform: each value starts at its column's left
+		// edge, so the subject line starts right after the name and does not leave a gap in the middle.
+		// SWT draws the first column of a table left-aligned regardless, but declaring it for both keeps
+		// the declarations consistent with what the table does.
+		TableColumn colName = new TableColumn(certificatesTable, SWT.LEFT);
 		colName.setText("UDName");
-		// Left-aligned, so the subject line starts right after the name column. Right-aligned text leaves
-		// a gap in the middle and shows less of the text.
 		TableColumn colCert = new TableColumn(certificatesTable, SWT.LEFT);
 		colCert.setText("Certificate");
 
@@ -189,14 +277,40 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 		pinLabel.setText("Pairing PIN:");
 		pinLabel.setToolTipText(pairingPINTooltip);
 
-		spinnerPIN = new Spinner(container, SWT.BORDER);
-		spinnerPIN.setToolTipText(pairingPINTooltip);
-		spinnerPIN.setToolTipText("4-digit pairing PIN. If necessary, leading zeros will be prepended.");
-		spinnerPIN.setMinimum(0000);
-		spinnerPIN.setMaximum(9999);
-		spinnerPIN.setTextLimit(4);
-		spinnerPIN.setSelection(1234);
-		spinnerPIN.setLayoutData(new GridData(SWT.BEGINNING, SWT.CENTER, false, false));
+		// A field with two arrow buttons of our own, not a platform Spinner: the Spinner's up/down strip is
+		// drawn by the platform and does not react to clicks on every desktop (the same widget steps on the
+		// GTK X11 backend and stays put on Wayland, the default of current Linux desktops). An ordinary
+		// button works everywhere. Value semantics match the Spinner: whole numbers from 0 to 9999, at most
+		// four digits, leading zeros prepended where the PIN is used.
+		Composite pinEntry = new Composite(container, SWT.NONE);
+		pinEntry.setLayoutData(new GridData(SWT.BEGINNING, SWT.CENTER, false, false));
+		GridLayout pinLayout = new GridLayout(3, false);
+		pinLayout.marginWidth = 0;
+		pinLayout.marginHeight = 0;
+		pinLayout.horizontalSpacing = 0;
+		pinEntry.setLayout(pinLayout);
+
+		pinText = new Text(pinEntry, SWT.BORDER);
+		pinText.setToolTipText(PAIRING_PIN_TOOLTIP);
+		pinText.setTextLimit(PAIRING_PIN_DIGITS);
+		pinText.setText(String.valueOf(DEFAULT_PAIRING_PIN));
+		// The field and both buttons are one block: they share the row's height, so none of them stands out.
+		GridData pinTextData = new GridData(SWT.BEGINNING, SWT.FILL, false, true);
+		pinTextData.widthHint = digitFieldWidth(pinText);
+		pinText.setLayoutData(pinTextData);
+		// Digits only, so what is entered can always be read as a number.
+		pinText.addListener(SWT.Verify, event -> event.doit = isDigitsOnly(event.text));
+		// What the platform's spin button offered on the keyboard.
+		pinText.addListener(SWT.KeyDown, event -> {
+			if (event.keyCode == SWT.ARROW_UP) {
+				stepPairingPin(1);
+			} else if (event.keyCode == SWT.ARROW_DOWN) {
+				stepPairingPin(-1);
+			}
+		});
+
+		createStepButton(pinEntry, SWT.DOWN, -1);
+		createStepButton(pinEntry, SWT.UP, 1);
 
 		// The button of the pairing row, in the same column as "Check" below it and right-aligned like it.
 		startPairing = new Button(container, SWT.NONE);
@@ -298,7 +412,7 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 				if (pinInfo.getText().isEmpty()) {
 					startPairing.setText(STOP_PAIRING_TEXT);
 
-					String pairingCode = String.format("%04d", spinnerPIN.getSelection());
+					String pairingCode = String.format("%04d", pairingPin());
 					createCommObject(pairingCode);
 					if (comm.isRunning())
 						comm.stop();
