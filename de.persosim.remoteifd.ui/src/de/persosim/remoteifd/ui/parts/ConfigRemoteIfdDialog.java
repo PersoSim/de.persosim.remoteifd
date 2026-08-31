@@ -19,12 +19,10 @@ public class ConfigRemoteIfdDialog extends Dialog {
 
 	private final MPart readerPart;
 	private ConfigRemoteIfdComposite content;
-	private EPartService partService;
 
 	public ConfigRemoteIfdDialog(Shell parentShell, EPartService partService, MPart readerPart) {
 		super(parentShell);
 		this.readerPart = readerPart;
-		this.partService = partService;
 	}
 
 	@Override
@@ -34,7 +32,7 @@ public class ConfigRemoteIfdDialog extends Dialog {
 
 		if (readerPart != null && readerPart.getObject() instanceof ReaderPart readerPartObject) {
 			readerPartObject.switchReaderType(ReaderType.NONE, null, false);
-			content = new ConfigRemoteIfdComposite(container, SWT.NONE, partService, readerPartObject);
+			content = new ConfigRemoteIfdComposite(container, SWT.NONE, readerPartObject);
 			content.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
 		}
 

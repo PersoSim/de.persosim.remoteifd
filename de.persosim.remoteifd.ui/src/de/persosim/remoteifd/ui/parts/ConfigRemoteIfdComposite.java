@@ -12,7 +12,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
-import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.events.SelectionEvent;
 import org.eclipse.swt.events.SelectionListener;
@@ -33,12 +32,12 @@ import org.globaltester.logging.BasicLogger;
 import org.globaltester.logging.tags.LogLevel;
 import org.globaltester.logging.tags.LogTag;
 
-import de.persosim.driver.connector.ui.theme.ThemedMessageDialog;
 import de.persosim.driver.connector.ui.checkers.CheckableTechnology;
 import de.persosim.driver.connector.ui.checkers.ConnectionChecks;
 import de.persosim.driver.connector.ui.checkers.ValidatedConfiguration;
 import de.persosim.driver.connector.ui.checkers.ValidatedInput;
 import de.persosim.driver.connector.ui.parts.ReaderPart;
+import de.persosim.driver.connector.ui.theme.ThemedMessageDialog;
 import de.persosim.remoteifd.ui.Activator;
 import de.persosim.remoteifd.ui.PreferenceConstants;
 import de.persosim.simulator.checkers.FieldCheckResult.State;
@@ -57,6 +56,18 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 	private static final String PAIRING_DIALOG_TITLE = "Remote IFD";
 	private static final String STOP_PAIRING_TEXT = "Stop pairing";
 
+	/** So the name column stays visible even with an empty list, in pixels. */
+	private static final int MIN_NAME_COLUMN_WIDTH = 90;
+
+	/** So the certificate column never disappears entirely, in pixels. */
+	private static final int MIN_CERTIFICATE_COLUMN_WIDTH = 60;
+
+	/** {@code true} while the column widths are being distributed, so that cannot re-enter itself. */
+	private boolean layoutingColumns;
+
+	/** The table width the columns were last distributed for. A resize to the same width changes nothing. */
+	private int lastColumnLayoutWidth = -1;
+
 	private final ReaderPart readerPart;
 
 	private WebsocketComm comm;
@@ -64,6 +75,9 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 	private Table certificatesTable;
 	private Spinner spinnerPIN;
 	private Label pinInfo;
+
+	/** The entry the context menu was opened over; {@code null} while it was not opened over one. */
+	private TableItem certificateUnderCursor;
 	private Button startPairing;
 
 	private String pairingPINTooltip = "Enter the paring PIN for the IFD pairing process.";
@@ -71,8 +85,6 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 
 	/** Validation of the IFD name. An invalid name is not stored in the preferences. */
 	private ValidatedInput ifdNameValidation;
-	/** Runs the pre-start checks of this technology. */
-	private Button buttonCheck;
 	/** Shows whether a paired device exists: green with one, red without. */
 	private Label pairingStatus;
 	/** Shows the interfaces the reader would be announced on, below {@link #pairingStatus}. */
@@ -85,19 +97,49 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 	/** Notified when the validity of the shown configuration may have changed. */
 	private Runnable validationListener;
 
-	public ConfigRemoteIfdComposite(Composite parent, int style, EPartService partService, ReaderPart readerPart) {
+	public ConfigRemoteIfdComposite(Composite parent, int style, ReaderPart readerPart) {
 		super(parent, style);
 		this.readerPart = readerPart;
 
-		setLayout(new GridLayout(2, false));
+		// Three columns: the caption, its field, and the button that belongs to the row - "Start pairing" next
+		// to the pairing PIN, "Check" next to the IFD name. Both buttons sit in the same (right-aligned)
+		// column, so their right edges line up.
+		GridLayout layout = new GridLayout(3, false);
+		// The two rows sit closer together than the default 5 px. The rest of the former gap was the pairing
+		// info between them, which now only takes room while it says something (see setPinInfo).
+		layout.verticalSpacing = 3;
+		setLayout(layout);
 		createContents(this);
 		refreshTable(certificatesTable);
+	}
+
+	/**
+	 * Shows (or clears) what the running pairing reports, in the row below the PIN.
+	 * <p>
+	 * An empty label is still a line high, and that line was most of the gap between the two rows. The row
+	 * therefore only takes room while it says something: a control with {@code exclude} is skipped by the
+	 * layout entirely.
+	 *
+	 * @param text what to show. Empty or {@code null} takes the row out of the layout again
+	 */
+	private void setPinInfo(String text) {
+		if (pinInfo == null || pinInfo.isDisposed()) {
+			return;
+		}
+		String shown = text == null ? "" : text;
+		pinInfo.setText(shown);
+		boolean visible = !shown.isEmpty();
+		if (pinInfo.getLayoutData() instanceof GridData data && data.exclude == visible) {
+			data.exclude = !visible;
+			pinInfo.setVisible(visible);
+			layout(true, true);
+		}
 	}
 
 	private void createContents(Composite container) {
 		certificatesTable = new Table(container, SWT.MULTI | SWT.BORDER | SWT.V_SCROLL | SWT.H_SCROLL);
 		GridData layoutData = new GridData();
-		layoutData.horizontalSpan = 2;
+		layoutData.horizontalSpan = 3;
 		layoutData.grabExcessHorizontalSpace = true;
 		layoutData.grabExcessVerticalSpace = true;
 		layoutData.horizontalAlignment = SWT.FILL;
@@ -108,8 +150,19 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 
 		TableColumn colName = new TableColumn(certificatesTable, SWT.RIGHT);
 		colName.setText("UDName");
-		TableColumn colCert = new TableColumn(certificatesTable, SWT.RIGHT);
+		// Left-aligned, so the subject line starts right after the name column. Right-aligned text leaves
+		// a gap in the middle and shows less of the text.
+		TableColumn colCert = new TableColumn(certificatesTable, SWT.LEFT);
 		colCert.setText("Certificate");
+
+		// The rest of the width belongs to the certificate column, so the split follows a resize, but only
+		// when the width changed, so a resize caused by our own widths does not trigger another
+		// distribution.
+		certificatesTable.addListener(SWT.Resize, e -> {
+			if (certificatesTable.getClientArea().width != lastColumnLayoutWidth) {
+				layoutColumns();
+			}
+		});
 
 		Menu menu = new Menu(certificatesTable);
 		certificatesTable.setMenu(menu);
@@ -117,16 +170,19 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 		MenuItem delete = new MenuItem(menu, SWT.PUSH);
 		delete.setText("Delete certificate");
 
-		startPairing = new Button(container, SWT.NONE);
-		startPairing.setText(START_PAIRING_TEXT);
-		startPairing.setToolTipText("Start pairing the reader.");
-
-		GridData ifdNameLabelLayoutData = new GridData(SWT.BEGINNING, SWT.CENTER, false, false);
-		ifdNameLabelLayoutData.minimumWidth = 80;
-		startPairing.setLayoutData(ifdNameLabelLayoutData);
-
-		pinInfo = new Label(container, SWT.NONE);
-		pinInfo.setLayoutData(new GridData(SWT.CENTER, SWT.CENTER, false, false));
+		// The menu belongs to a row, not to the table: it is only offered where the pointer is over
+		// an entry (below the last one there is nothing to delete), and it deletes that entry, not
+		// the current selection.
+		certificatesTable.addListener(SWT.MenuDetect, event -> {
+			certificateUnderCursor = certificatesTable
+					.getItem(certificatesTable.toControl(event.x, event.y));
+			if (certificateUnderCursor == null) {
+				event.doit = false;
+				return;
+			}
+			// Selecting it as well, so it is visible which entry the menu is about.
+			certificatesTable.setSelection(certificateUnderCursor);
+		});
 
 		Label pinLabel = new Label(container, SWT.NONE);
 		pinLabel.setLayoutData(new GridData(SWT.BEGINNING, SWT.CENTER, false, false));
@@ -140,6 +196,25 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 		spinnerPIN.setMaximum(9999);
 		spinnerPIN.setTextLimit(4);
 		spinnerPIN.setSelection(1234);
+		spinnerPIN.setLayoutData(new GridData(SWT.BEGINNING, SWT.CENTER, false, false));
+
+		// The button of the pairing row, in the same column as "Check" below it and right-aligned like it.
+		startPairing = new Button(container, SWT.NONE);
+		startPairing.setText(START_PAIRING_TEXT);
+		startPairing.setToolTipText("Start pairing the reader.");
+		GridData startPairingData = new GridData(SWT.RIGHT, SWT.CENTER, false, false);
+		startPairingData.minimumWidth = 80;
+		startPairing.setLayoutData(startPairingData);
+
+		// Progress of the running pairing, in a row of its own below the PIN. It spans all three columns,
+		// so the row consists of exactly *one* control: a control with `exclude` is skipped by the layout
+		// entirely, and a second control in the same row (a spacer) would shift every following cell by a
+		// column and push "Check" alone into a third row.
+		pinInfo = new Label(container, SWT.NONE);
+		GridData pinInfoData = new GridData(SWT.FILL, SWT.CENTER, true, false);
+		pinInfoData.horizontalSpan = 3;
+		pinInfo.setLayoutData(pinInfoData);
+		setPinInfo(""); // empty for now, so the row takes no room at all
 
 		Label ifdNameLabel = new Label(container, SWT.NONE);
 		ifdNameLabel.setLayoutData(new GridData(SWT.BEGINNING, SWT.CENTER, false, false));
@@ -166,12 +241,22 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 		ifdName.setEnabled(true);
 		ifdName.setToolTipText(ifdNameTooltip);
 
+		// "Check" for what can be established before starting: a paired device and a network interface to
+		// announce on. PersoSim itself is the server here (a free TCP port is picked at start), so there is
+		// no port to probe. It sits in the IFD name's row, right-aligned at the edge the pairing button
+		// follows.
+		Button buttonCheck = new Button(container, SWT.PUSH);
+		buttonCheck.setText("Check");
+		buttonCheck.setToolTipText("Check whether a paired device exists and where the reader would be announced.");
+		buttonCheck.setLayoutData(new GridData(SWT.RIGHT, SWT.CENTER, false, false));
+		buttonCheck.addListener(SWT.Selection, e -> runChecks());
+
 		// One empty cell for the label column, so the message starts below the IFD name field. Spacer
 		// and message leave the layout together, otherwise the following cells would shift while hidden.
 		// A misconfigured technology is an error, not a warning: the simulation cannot be started with it.
 		ifdNameValidation = ValidatedInput.bind(ifdName,
 				new NotEmptyChecker("An IFD name is required.", State.ERROR))
-				.withMessageLabel(ValidatedInput.createMessageLabel(container, 1, 1));
+				.withMessageLabel(ValidatedInput.createMessageLabel(container, 1, 2));
 
 		ifdName.addModifyListener(e -> {
 			if (ifdNameValidation.isValid()) {
@@ -180,31 +265,23 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 			}
 		});
 
-		// "Check" for what can be established before starting: a paired device and a network interface to
-		// announce on. PersoSim itself is the server here (a free TCP port is picked at start), so there is
-		// no port to probe.
-		buttonCheck = new Button(container, SWT.PUSH);
-		buttonCheck.setText("Check");
-		buttonCheck.setToolTipText("Check whether a paired device exists and where the reader would be announced.");
-		GridData checkData = new GridData(SWT.RIGHT, SWT.CENTER, false, false);
-		checkData.horizontalSpan = 2;
-		buttonCheck.setLayoutData(checkData);
-		buttonCheck.addListener(SWT.Selection, e -> runChecks());
-
 		// The two results, one below the other, aligned with the field column.
-		pairingStatus = ValidatedInput.createMessageLabel(container, 1, 1);
-		announceStatus = ValidatedInput.createMessageLabel(container, 1, 1);
+		pairingStatus = ValidatedInput.createMessageLabel(container, 1, 2);
+		announceStatus = ValidatedInput.createMessageLabel(container, 1, 2);
 
 		delete.addSelectionListener(new SelectionListener() {
 			@Override
 			public void widgetSelected(SelectionEvent e) {
-				int selectedItemIndex = certificatesTable.getSelectionIndex();
-				if (selectedItemIndex == -1)
+				// The entry the menu was opened over (see the MenuDetect listener above), so what is deleted
+				// is what the user pointed at.
+				TableItem selectedItem = certificateUnderCursor;
+				if (selectedItem == null || selectedItem.isDisposed()) {
 					return;
-				TableItem selectedItem = certificatesTable.getItem(selectedItemIndex);
+				}
 				Object selectedItemData = selectedItem.getData();
-				if (selectedItemData instanceof Map.Entry certEntry && certEntry.getKey() instanceof Certificate cert) {
+				if (selectedItemData instanceof Map.Entry<?, ?> entry && entry.getKey() instanceof Certificate cert) {
 					Activator.getRemoteIfdConfig().deletePairedCertificate(cert);
+					certificateUnderCursor = null;
 					refreshTable(certificatesTable);
 				}
 			}
@@ -230,7 +307,7 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 					// PCSC call (e.g. when asking for the reader's PACE capabilities), so attach them.
 					readerPart.attachPcscListeners(comm);
 					comm.start();
-					pinInfo.setText("Pairing is active with PIN: " + pairingCode);
+					setPinInfo("Pairing is active with PIN: " + pairingCode);
 					ifdName.setEnabled(false);
 					layout(true, true);
 				} else {
@@ -250,7 +327,7 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 			comm.stop();
 		}
 		startPairing.setText(START_PAIRING_TEXT);
-		pinInfo.setText("");
+		setPinInfo("");
 		ifdName.setEnabled(true);
 		layout(true, true);
 	}
@@ -273,14 +350,14 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 
 					refreshTable(certificatesTable);
 					startPairing.setText(START_PAIRING_TEXT);
-					pinInfo.setText("");
+					setPinInfo("");
 					ifdName.setEnabled(true);
 				});
 			}
 
 			@Override
 			public void onConnectionClosed() {
-				// BasicLogger.log("Connection closed", LogLevel.TRACE);
+				// Connection closed
 			}
 		});
 	}
@@ -315,10 +392,15 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 		} else {
 			int paired = config.getPairedCertificates().size();
 			pairedOk = paired > 0;
-			ConnectionChecks.showResult(pairingStatus,
-					paired == 0 ? "No paired device: pair a device before starting the simulation."
-							: paired + (paired == 1 ? " paired device available." : " paired devices available."),
-					pairedOk, logTag());
+			String message;
+			if (paired == 0) {
+				message = "No paired device: pair a device before starting the simulation.";
+			} else if (paired == 1) {
+				message = "1 paired device available.";
+			} else {
+				message = paired + " paired devices available.";
+			}
+			ConnectionChecks.showResult(pairingStatus, message, pairedOk, logTag());
 		}
 
 		List<String> broadcasts = broadcastAddresses();
@@ -375,7 +457,7 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 			TableItem item = new TableItem(certificatesTable, SWT.NONE);
 			String udName = cert.getValue();
 			String certDescription = "";
-			if (cert instanceof X509Certificate x509cert) {
+			if (cert.getKey() instanceof X509Certificate x509cert) {
 				certDescription += x509cert.getSubjectX500Principal();
 			} else {
 				certDescription = Integer.toHexString(cert.hashCode());
@@ -384,8 +466,57 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 			item.setData(cert);
 		}
 
-		certificatesTable.getColumn(0).pack();
-		certificatesTable.getColumn(1).pack();
+		layoutColumns();
+	}
+
+	/**
+	 * Splits the table between its two columns: a quarter for the name, three quarters for the certificate.
+	 * <p>
+	 * Called after every refresh and on every resize, because the table has no width at all while it is being
+	 * built.
+	 */
+	private void layoutColumns() {
+		if (certificatesTable == null || certificatesTable.isDisposed()
+				|| certificatesTable.getColumnCount() < 2 || layoutingColumns) {
+			// Re-entrant: setting a width can make the horizontal scroll bar appear or disappear, which
+			// changes the client area and causes another resize. Without this guard the two feed each
+			// other and the window never comes to rest.
+			return;
+		}
+		layoutingColumns = true;
+		try {
+			TableColumn name = certificatesTable.getColumn(0);
+			TableColumn certificate = certificatesTable.getColumn(1);
+			// No pack(): the widths are a fixed share of the table, not of the content. Packing would set a
+			// column to its content width, the two together would exceed the table, the horizontal scroll bar
+			// would appear, and the resulting resize would start the whole thing again.
+			int available = certificatesTable.getClientArea().width;
+			int[] widths = columnWidths(available);
+			name.setWidth(widths[0]);
+			certificate.setWidth(widths[1]);
+			lastColumnLayoutWidth = available;
+		} finally {
+			layoutingColumns = false;
+		}
+	}
+
+	/**
+	 * The rule behind {@link #layoutColumns()} - without widgets, so it can be checked on its own.
+	 *
+	 * @param available the table's client width; 0 while the table has no size yet
+	 * @return the two widths: a quarter of the table for the name column, the remaining three quarters for the
+	 *         certificate column. Together they are exactly {@code available}, so this distribution cannot
+	 *         make a scroll bar appear
+	 */
+	static int[] columnWidths(int available) {
+		if (available <= 0) {
+			// No size yet. The resize that follows does the real work.
+			return new int[] { MIN_NAME_COLUMN_WIDTH, MIN_CERTIFICATE_COLUMN_WIDTH };
+		}
+		int nameWidth = available / 4;
+		// The rest, not another quarter calculation: the two together are then exactly the table's width, so
+		// this distribution can never make the horizontal scroll bar appear.
+		return new int[] { nameWidth, available - nameWidth };
 	}
 
 	public void disposePairing() {
