@@ -120,6 +120,26 @@ public class IfdProtocolWebSocketV0 implements IfdProtocolWebSocket
 				}
 
 				break;
+			case IFD_DESTROY_PACE_CHANNEL:
+				/*
+				 * Sent after every PACE, a failed one included, and the client waits 5 s for the answer. Without
+				 * this case the message would end in the default branch below and be answered with an error: the
+				 * client then runs into its timeout ("Expected answer (IFDDestroyPACEChannelResponse) was not
+				 * received within 5000 ms") and gives up the whole workflow.
+				 */
+				response.put(MSG, IFD_DESTROY_PACE_CHANNEL_RESPONSE);
+
+				response.put(CONTEXT_HANDLE, ctxProvider.getContextHandle());
+				response.put(SLOT_HANDLE, this.slotHandle);
+
+				if (ctxProvider.pcscPerformDestroyPaceChannel()) {
+					setOkResult(response);
+				}
+				else {
+					setErrorResult(response, Tr03112codes.TERMINAL_RESULT_TERMINAL_ACCESS_ERROR);
+				}
+
+				break;
 			case IFD_MODIFY_PIN:
 				response.put(MSG, IFD_MODIFY_PIN_RESPONSE);
 
@@ -132,9 +152,16 @@ public class IfdProtocolWebSocketV0 implements IfdProtocolWebSocket
 
 				break;
 			case IFD_ERROR:
+				// An error from the client is not answered. Answering it would start an endless exchange of errors.
 				return null;
 			default:
+				// An error has to be readable by the client too, which needs the handles: without them it
+				// discards the message ("Missing value ContextHandle") and answers with an error of its own.
 				response.put(MSG, IFD_ERROR);
+				response.put(CONTEXT_HANDLE, ctxProvider.getContextHandle());
+				if (this.slotHandle != null) {
+					response.put(SLOT_HANDLE, this.slotHandle);
+				}
 				response.put(RESULT_MAJOR, Tr03112codes.RESULT_MAJOR_ERROR);
 				response.put(RESULT_MINOR, Tr03112codes.TERMINAL_RESULT_TERMINAL_UNKNOWN_ACTION);
 		}

@@ -106,6 +106,8 @@ public class DefaultMessageHandler implements MessageHandler, ContextProvider
 		JSONObject response = new JSONObject();
 		switch (messageType) {
 			case IFD_ERROR:
+				// An error from the client is not answered, because answering it would start an endless
+				// exchange of errors.
 				return null;
 			case IFD_ESTABLISH_CONTEXT:
 				if (jsonMessage.has(UD_NAME)) {
@@ -121,11 +123,20 @@ public class DefaultMessageHandler implements MessageHandler, ContextProvider
 				// fallthrough: ESTABLISH_CONTEXT and all following message types are handled by selected protocol
 			default:
 				if (currentProtocol == null) {
+					// Named and addressed like every other message, otherwise the client cannot read the
+					// reason at all (it reported "Missing value msg" for this answer).
+					response.put(MSG, IFD_ERROR);
+					response.put(CONTEXT_HANDLE, getContextHandle());
 					setErrorResult(response, Tr03112codes.TERMINAL_RESULT_COMMON_UNSUPPORTED_PROTOCOL);
 					break;
 				}
 
 				response = currentProtocol.message(jsonMessage, this);
+		}
+
+		if (response == null) {
+			// The protocol decided not to answer at all, so nothing is sent.
+			return null;
 		}
 
 		BasicLogger.log("Send JSON message: " + System.lineSeparator() + response.toString(), LogLevel.TRACE, new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
@@ -176,6 +187,36 @@ public class DefaultMessageHandler implements MessageHandler, ContextProvider
 
 		}
 		throw new IllegalStateException("Call for performing establish pace channel was not successful: " + result.getResponseCode().getAsHexString());
+	}
+
+	/**
+	 * Destroys the PACE channel by handing the PACE feature's destroy function to the connector, exactly as
+	 * a reader would on the PC/SC path.
+	 *
+	 * @return whether the call succeeded. Without a PACE feature there is no channel to destroy either, which
+	 *         counts as done
+	 */
+	@Override
+	public boolean pcscPerformDestroyPaceChannel()
+	{
+		UnsignedInteger controlCode = pcscPerformGetFeatures().get(PersoSimPcscProcessor.FEATURE_CONTROL_CODE);
+
+		if (controlCode == null) {
+			// no PACE feature
+			return true;
+		}
+
+		List<byte[]> parameters = new LinkedList<>();
+
+		parameters.add(controlCode.getAsByteArray());
+
+		parameters.add(new byte[] { PersoSimPcscProcessor.FUNCTION_DESTROY_PACE_CHANNEL });
+
+		parameters.add(Utils.toShortestUnsignedByteArray(Integer.MAX_VALUE));
+
+		PcscCallResult result = doPcsc(new PcscCallData(IfdInterface.PCSC_FUNCTION_DEVICE_CONTROL, lun, parameters));
+
+		return PcscConstants.IFD_SUCCESS.equals(result.getResponseCode());
 	}
 
 	public byte[] pcscPerformModifyPin(byte[] byteArray)

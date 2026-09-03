@@ -12,6 +12,7 @@ Require-Bundle: de.persosim.driver.connector,
  org.globaltester.cryptoprovider.bc,
  org.globaltester.logging,
  de.persosim.driver.connector.ui,
- org.junit
+ org.junit,
+ json
 Bundle-Vendor: secunet Security Networks AG
 Automatic-Module-Name: de.persosim.remoteifd.test

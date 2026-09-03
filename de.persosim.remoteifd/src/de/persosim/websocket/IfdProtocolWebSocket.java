@@ -31,7 +31,16 @@ public interface IfdProtocolWebSocket {
 	public static final String IFD_CONNECT_RESPONSE = "IFDConnectResponse";
 	public static final String IFD_DISCONNECT = "IFDDisconnect";
 	public static final String IFD_DISCONNECT_RESPONSE = "IFDDisconnectResponse";
-	public static final String IFD_ERROR = "IFDERROR";
+	/**
+	 * The error message type of the IFD interface, spelled as TR-03112-6 spells it. Clients send and expect this
+	 * exact string. The AusweisApp rejects "IFDERROR" on receipt ("Invalid messageType received"). The same
+	 * constant decides whether an incoming error is recognised: with a wrong spelling a client's IFDError
+	 * falls through to the default branch and is answered with another error, and both sides answer each other's
+	 * errors without end.
+	 */
+	public static final String IFD_ERROR = "IFDError";
+	public static final String IFD_DESTROY_PACE_CHANNEL = "IFDDestroyPACEChannel";
+	public static final String IFD_DESTROY_PACE_CHANNEL_RESPONSE = "IFDDestroyPACEChannelResponse";
 	public static final String IFD_MODIFY_PIN = "IFDModifyPIN";
 	public static final String IFD_MODIFY_PIN_RESPONSE = "IFDModifyPINResponse";
 	
@@ -77,6 +86,14 @@ public interface IfdProtocolWebSocket {
 		byte[] pcscPerformModifyPin(byte[] byteArray);
 
 		byte[] pcscPerformEstablishPaceChannel(byte[] byteArray);
+
+		/**
+		 * Destroys the PACE channel, i.e. the secure messaging a preceding PACE established. A client sends
+		 * IFDDestroyPACEChannel after every PACE (a failed one included) and waits for the answer.
+		 *
+		 * @return whether the channel was destroyed
+		 */
+		boolean pcscPerformDestroyPaceChannel();
 
 		boolean pcscPowerIcc(UnsignedInteger ifdPowerUp);
 

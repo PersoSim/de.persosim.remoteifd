@@ -114,6 +114,9 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 		ValidatedInput.showMessage(pairingStatus, "", null);
 		ValidatedInput.showMessage(announceStatus, "", null);
 	};
+	/** Notified with the verdict of every check that ran, see {@link CheckableTechnology}. */
+	private java.util.function.Consumer<Boolean> checkResultListener;
+
 	/** Notified when the validity of the shown configuration may have changed. */
 	private Runnable validationListener;
 
@@ -397,6 +400,9 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 					Activator.getRemoteIfdConfig().deletePairedCertificate(cert);
 					certificateUnderCursor = null;
 					refreshTable(certificatesTable);
+					// Deleting the last paired device makes the technology unusable: the reverse of the
+					// same state change.
+					recheckAfterStateChange();
 				}
 			}
 
@@ -466,6 +472,9 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 					startPairing.setText(START_PAIRING_TEXT);
 					setPinInfo("");
 					ifdName.setEnabled(true);
+					// A newly paired device resolves what a failed check complained about: judge again and
+					// notify the flow bar so the technology step is not left marked.
+					recheckAfterStateChange();
 				});
 			}
 
@@ -527,6 +536,7 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 		if (!keepMessagesOnFailure || allOk) {
 			getDisplay().timerExec(ConnectionChecks.STATUS_TIMEOUT_MS, hideStatus);
 		}
+		reportCheckResult(allOk);
 		return allOk;
 	}
 
@@ -654,5 +664,29 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 		if (validationListener != null) {
 			validationListener.run();
 		}
+	}
+
+	@Override
+	public void setCheckResultListener(java.util.function.Consumer<Boolean> listener) {
+		this.checkResultListener = listener;
+	}
+
+	/** Hands the verdict of a check that just ran to whoever asked for it (the wizard's flow bar). */
+	private void reportCheckResult(boolean ready) {
+		if (checkResultListener != null) {
+			checkResultListener.accept(ready);
+		}
+	}
+
+	/**
+	 * Runs the checks again because something changed that they judge: a device was paired, or a paired
+	 * certificate was deleted. Without this a mark set by a failed start check would stay until the next
+	 * start attempt, however the user fixed the cause.
+	 */
+	private void recheckAfterStateChange() {
+		if (isDisposed() || pairingStatus == null || pairingStatus.isDisposed()) {
+			return;
+		}
+		checkTechnology(false);
 	}
 }
