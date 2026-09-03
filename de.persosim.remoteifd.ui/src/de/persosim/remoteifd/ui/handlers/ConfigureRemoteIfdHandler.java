@@ -27,7 +27,7 @@ public class ConfigureRemoteIfdHandler {
 		}
 
 		//configuration dialog
-		ConfigRemoteIfdDialog dialog = new ConfigRemoteIfdDialog(shell, partService, readerPart);
+		ConfigRemoteIfdDialog dialog = new ConfigRemoteIfdDialog(shell, readerPart);
 		dialog.open();
 
 		//restart reader

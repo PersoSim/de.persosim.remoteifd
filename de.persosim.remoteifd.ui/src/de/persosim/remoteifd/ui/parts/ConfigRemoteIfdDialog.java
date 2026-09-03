@@ -1,7 +1,6 @@
 package de.persosim.remoteifd.ui.parts;
 
 import org.eclipse.e4.ui.model.application.ui.basic.MPart;
-import org.eclipse.e4.ui.workbench.modeling.EPartService;
 import org.eclipse.jface.dialogs.Dialog;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.layout.GridData;
@@ -20,7 +19,7 @@ public class ConfigRemoteIfdDialog extends Dialog {
 	private final MPart readerPart;
 	private ConfigRemoteIfdComposite content;
 
-	public ConfigRemoteIfdDialog(Shell parentShell, EPartService partService, MPart readerPart) {
+	public ConfigRemoteIfdDialog(Shell parentShell, MPart readerPart) {
 		super(parentShell);
 		this.readerPart = readerPart;
 	}
