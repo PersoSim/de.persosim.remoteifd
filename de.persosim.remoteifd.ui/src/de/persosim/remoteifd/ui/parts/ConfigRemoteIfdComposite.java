@@ -1,9 +1,12 @@
 package de.persosim.remoteifd.ui.parts;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
+import java.net.URI;
 import java.net.UnknownHostException;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
@@ -13,13 +16,23 @@ import java.util.List;
 import java.util.Map;
 
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.SWTException;
+import org.eclipse.swt.custom.TableEditor;
 import org.eclipse.swt.graphics.GC;
+import org.eclipse.swt.graphics.Image;
+import org.eclipse.swt.graphics.ImageData;
+import org.eclipse.swt.graphics.ImageDataProvider;
+import org.eclipse.swt.graphics.PaletteData;
+import org.eclipse.swt.graphics.Point;
+import org.eclipse.swt.graphics.RGB;
+import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.events.SelectionEvent;
 import org.eclipse.swt.events.SelectionListener;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Menu;
@@ -58,6 +71,33 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 
 	/** So the name column stays visible even with an empty list, in pixels. */
 	private static final int MIN_NAME_COLUMN_WIDTH = 90;
+
+	/** The label for deleting an entry, in the context menu and on the trash can column alike. */
+	private static final String DELETE_CERTIFICATE_TEXT = "Delete certificate";
+
+	/** Index of the narrow column at the right edge that carries a trash can per entry. */
+	private static final int DELETE_COLUMN = 2;
+
+	/** The space left and right of the trash can within its column, in pixels. */
+	private static final int DELETE_COLUMN_PADDING = 6;
+
+	/** The space between the trash can and the edges of its image, in pixels. */
+	private static final int TRASH_CAN_INSET = 3;
+
+	/**
+	 * Width and height of the trash can image on the delete buttons, in pixels. 24 is the icon's own grid: at
+	 * 16 px its stroke of one unit is only 0.67 px wide and reads too light, at 24 px it is drawn 1:1.
+	 */
+	private static final int TRASH_CAN_SIZE = 24;
+
+	/**
+	 * Location of the trash can icon: the application's icon folder, which has it as {@code trash.svg} plus
+	 * the PNGs rendered from it, one per edge length ({@code trash24.png}, {@code trash36.png},
+	 * {@code trash48.png}, ...), following the naming scheme of the {@code persosim<n>.png} icons there. Read
+	 * by name and not through a dependency, like the stylesheets: the RCP depends on this bundle, not the
+	 * other way round.
+	 */
+	private static final String TRASH_CAN_ICON = "platform:/plugin/de.persosim.rcp/icons/trash%d.png";
 
 	/** What the PIN field says about itself. */
 	private static final String PAIRING_PIN_TOOLTIP = "4-digit pairing PIN. If necessary, leading zeros will be prepended.";
@@ -98,6 +138,15 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 
 	/** The entry the context menu was opened over; {@code null} while it was not opened over one. */
 	private TableItem certificateUnderCursor;
+
+	/** The delete button of every row, placed into the cells of {@link #DELETE_COLUMN} by their editors. */
+	private final List<TableEditor> deleteButtons = new ArrayList<>();
+
+	/** The trash can shown on the delete buttons, made on first use and disposed with the table. */
+	private Image trashCanImage;
+
+	/** The natural size of a delete button on this platform. It decides the row height and the column width. */
+	private Point deleteButtonSize;
 	private Button startPairing;
 
 	private String pairingPINTooltip = "Enter the paring PIN for the IFD pairing process.";
@@ -245,6 +294,26 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 		colName.setText("UDName");
 		TableColumn colCert = new TableColumn(certificatesTable, SWT.LEFT);
 		colCert.setText("Certificate");
+		// A narrow column without a caption at the right edge: one trash can button per entry, which
+		// deletes that entry, like "Delete certificate" in the context menu but discoverable without
+		// it. The buttons are placed into the cells by refreshTable.
+		TableColumn colDelete = new TableColumn(certificatesTable, SWT.CENTER);
+		colDelete.setResizable(false);
+		colDelete.setToolTipText(DELETE_CERTIFICATE_TEXT);
+		// A row is as high as its button needs. The buttons are laid over the cells, and a cell lower than a
+		// button squeezes it. On GTK a push button is noticeably taller than a line of text, so the row height
+		// is taken from the button. Computed once, before there is a row.
+		deleteButtonSize = measureDeleteButton();
+		certificatesTable.addListener(SWT.MeasureItem, event -> event.height = Math.max(event.height,
+				deleteButtonSize.y));
+		// The buttons and their image belong to this panel, not to the table rows: a TableEditor's control is
+		// not disposed with its row.
+		certificatesTable.addDisposeListener(e -> {
+			disposeDeleteButtons();
+			if (trashCanImage != null && !trashCanImage.isDisposed()) {
+				trashCanImage.dispose();
+			}
+		});
 
 		// The rest of the width belongs to the certificate column, so the split follows a resize, but only
 		// when the width changed, so a resize caused by our own widths does not trigger another
@@ -259,14 +328,13 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 		certificatesTable.setMenu(menu);
 
 		MenuItem delete = new MenuItem(menu, SWT.PUSH);
-		delete.setText("Delete certificate");
+		delete.setText(DELETE_CERTIFICATE_TEXT);
 
 		// The menu belongs to a row, not to the table: it is only offered where the pointer is over
 		// an entry (below the last one there is nothing to delete), and it deletes that entry, not
 		// the current selection.
 		certificatesTable.addListener(SWT.MenuDetect, event -> {
-			certificateUnderCursor = certificatesTable
-					.getItem(certificatesTable.toControl(event.x, event.y));
+			certificateUnderCursor = rowAt(certificatesTable.toControl(event.x, event.y));
 			if (certificateUnderCursor == null) {
 				event.doit = false;
 				return;
@@ -395,15 +463,8 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 				if (selectedItem == null || selectedItem.isDisposed()) {
 					return;
 				}
-				Object selectedItemData = selectedItem.getData();
-				if (selectedItemData instanceof Map.Entry<?, ?> entry && entry.getKey() instanceof Certificate cert) {
-					Activator.getRemoteIfdConfig().deletePairedCertificate(cert);
-					certificateUnderCursor = null;
-					refreshTable(certificatesTable);
-					// Deleting the last paired device makes the technology unusable: the reverse of the
-					// same state change.
-					recheckAfterStateChange();
-				}
+				certificateUnderCursor = null;
+				deleteCertificate(selectedItem.getData());
 			}
 
 			@Override
@@ -573,6 +634,8 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 		if (certificatesTable == null || certificatesTable.isDisposed())
 			return;
 
+		// The buttons sit on top of the rows, not in them, so they have to move with the rows.
+		disposeDeleteButtons();
 		certificatesTable.removeAll();
 
 		RemoteIfdConfigManager configManager = Activator.getRemoteIfdConfig();
@@ -588,20 +651,137 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 			}
 			item.setText(new String[] { udName, certDescription });
 			item.setData(cert);
+			addDeleteButton(item);
 		}
 
 		layoutColumns();
 	}
 
 	/**
-	 * Splits the table between its two columns: a quarter for the name, three quarters for the certificate.
+	 * Puts a trash can button into the last cell of a row. Pressing it deletes that row's entry. The
+	 * entry is taken from the row when the button is created, so it is the one next to the button.
+	 *
+	 * @param item the row
+	 */
+	private void addDeleteButton(TableItem item) {
+		Button delete = new Button(certificatesTable, SWT.PUSH);
+		delete.setImage(trashCanImage());
+		delete.setToolTipText(DELETE_CERTIFICATE_TEXT);
+		Object entry = item.getData();
+		delete.addListener(SWT.Selection, e -> {
+			// Deferred: the table is emptied and refilled, which disposes this button while it is
+			// still dispatching its event.
+			delete.getDisplay().asyncExec(() -> deleteCertificate(entry));
+		});
+
+		TableEditor editor = new TableEditor(certificatesTable);
+		editor.grabHorizontal = true;
+		editor.grabVertical = true;
+		// The row is as high as the button (see the MeasureItem listener), but GTK reports a cell only as
+		// high as its text, and a button fitted to that is squeezed. So the button keeps its own height and
+		// starts at the top of the cell, which is the top of the row. Where the cell is the whole row
+		// (Windows) it fills it.
+		editor.minimumHeight = deleteButtonSize.y;
+		editor.verticalAlignment = SWT.TOP;
+		editor.setEditor(delete, item, DELETE_COLUMN);
+		deleteButtons.add(editor);
+	}
+
+	/** Removes the delete buttons of all rows, together with the editors that placed them. */
+	private void disposeDeleteButtons() {
+		for (TableEditor editor : deleteButtons) {
+			Control button = editor.getEditor();
+			if (button != null && !button.isDisposed()) {
+				button.dispose();
+			}
+			editor.dispose();
+		}
+		deleteButtons.clear();
+	}
+
+	/**
+	 * @return the trash can for the delete buttons: the application's icon, or a drawn one where that cannot be
+	 *         read. Created on first use and disposed with the table
+	 */
+	private Image trashCanImage() {
+		if (trashCanImage == null || trashCanImage.isDisposed()) {
+			Display display = certificatesTable.getDisplay();
+			if (trashCanIconData(TRASH_CAN_SIZE) != null) {
+				// One image per zoom level, as the About logo does: the platform asks for the size it needs, so
+				// the icon stays crisp on a HiDPI display (24 px at 100 %, 36 at 150 %, 48 at 200 %). A size that
+				// is not shipped returns null, and SWT then scales the 100 % one.
+				trashCanImage = new Image(display, (ImageDataProvider) zoom -> trashCanIconData(
+						zoom >= 200 ? 2 * TRASH_CAN_SIZE : zoom >= 150 ? TRASH_CAN_SIZE * 3 / 2 : TRASH_CAN_SIZE));
+			} else {
+				// Without the application's icons (this panel outside the RCP) the trash can is drawn.
+				// Black like the label of every push button: in both colour schemes the button's surface is
+				// the same light blue (see the Button rule of either stylesheet).
+				trashCanImage = trashCanImage(display, TRASH_CAN_SIZE, new RGB(0, 0, 0));
+			}
+		}
+		return trashCanImage;
+	}
+
+	/**
+	 * @param size the icon's edge length in pixels
+	 * @return the image data of the trash can PNG of that size, or {@code null} where it cannot be read
+	 */
+	private static ImageData trashCanIconData(int size) {
+		String location = String.format(TRASH_CAN_ICON, size);
+		try (InputStream in = URI.create(location).toURL().openStream()) {
+			return new ImageData(in);
+		} catch (IOException | IllegalArgumentException | SWTException e) {
+			BasicLogger.log("Trash can icon " + location + " not available: " + e.getMessage(), LogLevel.DEBUG);
+			return null;
+		}
+	}
+
+	/**
+	 * Makes a trash can image with a transparent background: drawn black on white, the darkness of each pixel
+	 * then becomes its opacity, so the anti-aliased edges blend into whatever surface the button has.
+	 *
+	 * @param display where the image is made
+	 * @param size    width and height in pixels
+	 * @param colour  the colour of the trash can
+	 * @return the image, which the caller disposes
+	 */
+	static Image trashCanImage(Display display, int size, RGB colour) {
+		Image drawn = new Image(display, size, size);
+		ImageData pixels;
+		GC gc = new GC(drawn);
+		try {
+			gc.setBackground(display.getSystemColor(SWT.COLOR_WHITE));
+			gc.fillRectangle(0, 0, size, size);
+			gc.setForeground(display.getSystemColor(SWT.COLOR_BLACK));
+			drawTrashCan(gc, new Rectangle(-TRASH_CAN_INSET, -TRASH_CAN_INSET, size + 2 * TRASH_CAN_INSET,
+					size + 2 * TRASH_CAN_INSET));
+		} finally {
+			gc.dispose();
+			pixels = drawn.getImageData();
+			drawn.dispose();
+		}
+		ImageData result = new ImageData(size, size, 24, new PaletteData(0xFF0000, 0x00FF00, 0x0000FF));
+		int colourPixel = result.palette.getPixel(colour);
+		for (int y = 0; y < size; y++) {
+			for (int x = 0; x < size; x++) {
+				RGB rgb = pixels.palette.getRGB(pixels.getPixel(x, y));
+				result.setPixel(x, y, colourPixel);
+				result.setAlpha(x, y, 255 - (rgb.red + rgb.green + rgb.blue) / 3);
+			}
+		}
+		return new Image(display, result);
+	}
+
+	/**
+	 * Splits the table between its columns: the trash can column at the right edge gets what it needs, the rest
+	 * goes a quarter to the name and three quarters to the certificate.
 	 * <p>
 	 * Called after every refresh and on every resize, because the table has no width at all while it is being
 	 * built.
 	 */
 	private void layoutColumns() {
 		if (certificatesTable == null || certificatesTable.isDisposed()
-				|| certificatesTable.getColumnCount() < 2 || layoutingColumns) {
+				|| certificatesTable.getColumnCount() <= DELETE_COLUMN || layoutingColumns) {
 			// Re-entrant: setting a width can make the horizontal scroll bar appear or disappear, which
 			// changes the client area and causes another resize. Without this guard the two feed each
 			// other and the window never comes to rest.
@@ -611,13 +791,15 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 		try {
 			TableColumn name = certificatesTable.getColumn(0);
 			TableColumn certificate = certificatesTable.getColumn(1);
+			TableColumn delete = certificatesTable.getColumn(DELETE_COLUMN);
 			// No pack(): the widths are a fixed share of the table, not of the content. Packing would set a
-			// column to its content width, the two together would exceed the table, the horizontal scroll bar
-			// would appear, and the resulting resize would start the whole thing again.
+			// column to its content width, the columns together would exceed the table, the horizontal scroll
+			// bar would appear, and the resulting resize would start the whole thing again.
 			int available = certificatesTable.getClientArea().width;
-			int[] widths = columnWidths(available);
+			int[] widths = columnWidths(available, deleteColumnWidth());
 			name.setWidth(widths[0]);
 			certificate.setWidth(widths[1]);
+			delete.setWidth(widths[2]);
 			lastColumnLayoutWidth = available;
 		} finally {
 			layoutingColumns = false;
@@ -627,20 +809,140 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 	/**
 	 * The rule behind {@link #layoutColumns()} - without widgets, so it can be checked on its own.
 	 *
-	 * @param available the table's client width; 0 while the table has no size yet
-	 * @return the two widths: a quarter of the table for the name column, the remaining three quarters for the
-	 *         certificate column. Together they are exactly {@code available}, so this distribution cannot
-	 *         make a scroll bar appear
+	 * @param available   the table's client width; 0 while the table has no size yet
+	 * @param deleteWidth the width of the trash can column, which it always gets
+	 * @return the three widths: of what the trash can column leaves, a quarter for the name column and the
+	 *         remaining three quarters for the certificate column, then the trash can column. Together they are
+	 *         exactly {@code available} where it holds the trash can column, so this distribution cannot make a
+	 *         scroll bar appear
 	 */
-	static int[] columnWidths(int available) {
-		if (available <= 0) {
+	static int[] columnWidths(int available, int deleteWidth) {
+		int rest = available - deleteWidth;
+		if (rest <= 0) {
 			// No size yet. The resize that follows does the real work.
-			return new int[] { MIN_NAME_COLUMN_WIDTH, MIN_CERTIFICATE_COLUMN_WIDTH };
+			return new int[] { MIN_NAME_COLUMN_WIDTH, MIN_CERTIFICATE_COLUMN_WIDTH, deleteWidth };
 		}
-		int nameWidth = available / 4;
-		// The rest, not another quarter calculation: the two together are then exactly the table's width, so
-		// this distribution can never make the horizontal scroll bar appear.
-		return new int[] { nameWidth, available - nameWidth };
+		int nameWidth = rest / 4;
+		// The rest, not another quarter calculation: the columns together are then exactly the table's width,
+		// so this distribution can never make the horizontal scroll bar appear.
+		return new int[] { nameWidth, rest - nameWidth, deleteWidth };
+	}
+
+	/** @return how wide the delete column is: what a delete button needs, plus a little air on either side */
+	private int deleteColumnWidth() {
+		int buttonWidth = deleteButtonSize != null ? deleteButtonSize.x : TRASH_CAN_SIZE;
+		return buttonWidth + 2 * DELETE_COLUMN_PADDING;
+	}
+
+	/**
+	 * @return the size a delete button takes on this platform, taken from a temporary button that is
+	 *         disposed again
+	 */
+	private Point measureDeleteButton() {
+		Button probe = new Button(certificatesTable, SWT.PUSH);
+		try {
+			probe.setImage(trashCanImage());
+			return probe.computeSize(SWT.DEFAULT, SWT.DEFAULT);
+		} finally {
+			probe.dispose();
+		}
+	}
+
+	/**
+	 * The row at a point in the table, whichever column the point is in. {@link Table#getItem(Point)} alone is
+	 * not enough: without {@link SWT#FULL_SELECTION} it is documented to answer only where a row can be
+	 * selected, which on Windows is the first column, so over the certificate column it returns {@code null}
+	 * there and the context menu would be refused. (GTK answers in every column, so this costs it nothing.)
+	 *
+	 * @param point the point, in the table's coordinates
+	 * @return the row, or {@code null} where there is none (below the last one, outside the table)
+	 */
+	private TableItem rowAt(Point point) {
+		TableItem item = certificatesTable.getItem(point);
+		if (item != null) {
+			return item;
+		}
+		if (point.x < 0 || point.x >= certificatesTable.getClientArea().width) {
+			return null;
+		}
+		for (int i = certificatesTable.getTopIndex(); i < certificatesTable.getItemCount(); i++) {
+			TableItem row = certificatesTable.getItem(i);
+			Rectangle bounds = row.getBounds(0);
+			if (point.y < bounds.y) {
+				break;
+			}
+			if (point.y < bounds.y + bounds.height) {
+				return row;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Deletes a paired device. Used by "Delete certificate" in the context menu and by the button of its row.
+	 *
+	 * @param entry the data of the entry's row, i.e. the certificate with its name. Anything else is ignored
+	 */
+	private void deleteCertificate(Object entry) {
+		if (certificatesTable == null || certificatesTable.isDisposed()) {
+			return;
+		}
+		if (entry instanceof Map.Entry<?, ?> paired && paired.getKey() instanceof Certificate cert) {
+			Activator.getRemoteIfdConfig().deletePairedCertificate(cert);
+			refreshTable(certificatesTable);
+			// Deleting the last paired device makes the technology unusable: the reverse of the same state
+			// change.
+			recheckAfterStateChange();
+		}
+	}
+
+	/**
+	 * Draws a trash can into a cell: lid with handle, and a body narrowing to the bottom with two grooves. In
+	 * the colour the graphics context carries.
+	 *
+	 * @param gc   the graphics context of the paint event
+	 * @param cell the bounds of the cell
+	 */
+	static void drawTrashCan(GC gc, Rectangle cell) {
+		int size = Math.min(cell.width, cell.height) - 2 * TRASH_CAN_INSET;
+		if (size < 6) {
+			return;
+		}
+		int x = cell.x + (cell.width - size) / 2;
+		int y = cell.y + (cell.height - size) / 2;
+		int lidY = y + size / 5;
+		int lineWidth = Math.max(1, Math.round(size / 10f));
+
+		int oldAntialias = gc.getAntialias();
+		int oldLineWidth = gc.getLineWidth();
+		int oldLineCap = gc.getLineCap();
+		gc.setAntialias(SWT.ON);
+		gc.setLineWidth(lineWidth);
+		gc.setLineCap(SWT.CAP_ROUND);
+
+		// The handle on top of the lid, and the lid across the whole width.
+		int handleLeft = x + size * 3 / 8;
+		int handleRight = x + size * 5 / 8;
+		gc.drawPolyline(new int[] { handleLeft, lidY, handleLeft, y, handleRight, y, handleRight, lidY });
+		gc.drawLine(x, lidY, x + size, lidY);
+
+		// The body, a little narrower at the bottom than at the top.
+		int bodyTop = lidY + lineWidth + 1;
+		int bottom = y + size;
+		gc.drawPolygon(new int[] { x + size / 8, bodyTop, x + size * 7 / 8, bodyTop, x + size * 3 / 4, bottom,
+				x + size / 4, bottom });
+
+		// Two grooves in the body.
+		int grooveTop = bodyTop + size / 6;
+		int grooveBottom = bottom - size / 6;
+		if (grooveBottom > grooveTop) {
+			gc.drawLine(x + size * 5 / 12, grooveTop, x + size * 5 / 12, grooveBottom);
+			gc.drawLine(x + size * 7 / 12, grooveTop, x + size * 7 / 12, grooveBottom);
+		}
+
+		gc.setLineCap(oldLineCap);
+		gc.setLineWidth(oldLineWidth);
+		gc.setAntialias(oldAntialias);
 	}
 
 	public void disposePairing() {
