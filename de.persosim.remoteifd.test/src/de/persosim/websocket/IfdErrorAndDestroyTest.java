@@ -28,9 +28,9 @@ import de.persosim.websocket.IfdProtocolWebSocket.ContextProvider;
  * Tests for the two messages a client sends around PACE, {@code IFDDestroyPACEChannel} and
  * {@code IFDError}, and for the format of an error message.
  * <p>
- * The AusweisApp 2.5.4 (session of 2026-09-02) sends {@code IFDDestroyPACEChannel} after every PACE, a failed one
- * included, and waits 5 s for the response. An error sent in reply must carry the message type {@code "IFDError"}
- * and a {@code ContextHandle}, or the app rejects it. An {@code IFDError} from the client must not be answered with
+ * The AusweisApp 2.5.4 sends {@code IFDDestroyPACEChannel} after every PACE, a failed one included, and waits 5 s
+ * for the response. An error sent in reply must carry the message type {@code "IFDError"} and a
+ * {@code ContextHandle}, or the app rejects it. An {@code IFDError} from the client must not be answered with
  * another error. Otherwise both sides keep answering each other (280219 messages in one session) until the app
  * gives up the workflow ({@code Maintain_Card_Connection_Pace_Unrecoverable}).
  */
