@@ -3,7 +3,6 @@ Bundle-ManifestVersion: 2
 Bundle-Name: PersoSim Remote IFD UI
 Bundle-SymbolicName: de.persosim.remoteifd.ui;singleton:=true
 Bundle-Version: 1.7.1.qualifier
-Export-Package: de.persosim.remoteifd.ui.parts
 Bundle-Vendor: secunet Security Networks AG
 Require-Bundle: org.eclipse.swt,
  org.eclipse.jface,
@@ -23,6 +22,7 @@ Require-Bundle: org.eclipse.swt,
  org.globaltester.cryptoprovider.bc,
  org.globaltester.base,
  jakarta.inject.jakarta.inject-api
+Export-Package: de.persosim.remoteifd.ui.parts
 Import-Package: org.json
 Bundle-RequiredExecutionEnvironment: JavaSE-17
 Bundle-ActivationPolicy: lazy
