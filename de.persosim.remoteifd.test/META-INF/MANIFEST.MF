@@ -13,6 +13,9 @@ Require-Bundle: de.persosim.driver.connector,
  org.globaltester.logging,
  de.persosim.driver.connector.ui,
  org.junit,
- json
+ json,
+ org.eclipse.swt,
+ de.persosim.simulator.basics
+Import-Package: org.osgi.framework
 Bundle-Vendor: secunet Security Networks AG
 Automatic-Module-Name: de.persosim.remoteifd.test

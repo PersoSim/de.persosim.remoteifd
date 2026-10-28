@@ -44,8 +44,9 @@ public class WebsocketComm implements IfdComm, Runnable {
 	private Thread serverThread;
 	/** The connection that is running right now, so {@link #stop()} can end it cleanly; {@code null} if none. */
 	private volatile WebSocketProtocol currentWebSocket;
-	private ServerSocket serverSocket;
-	private Socket client;
+	/** Set while the server thread runs and cleared when it ends, so the same comm can be started again. */
+	private volatile ServerSocket serverSocket;
+	private volatile Socket client;
 	private RemoteIfdConfigManager remoteIfdConfig;
 	private HandshakeResultListener handshakeResultListener;
 	private Thread announcer;
@@ -64,26 +65,50 @@ public class WebsocketComm implements IfdComm, Runnable {
 		getConfigCertOrHash();
 	}
 
+	/**
+	 * Returns the application's comm, creating it where necessary.
+	 * <p>
+	 * A pairing ({@code pairingCode != null}, together with {@link #setHaveToCreateNewInstance(boolean)
+	 * setHaveToCreateNewInstance(true)}) replaces the current instance and stops it if it runs. A request for a
+	 * session ({@code pairingCode == null}) never gets that pairing instance back: it would announce itself as
+	 * a pairing server, pair with the old PIN and end after one connection. Such a request therefore gets a new
+	 * session instance. The pairing instance is left alone, since whoever started the pairing still holds it
+	 * and stops it.
+	 *
+	 * @param pairingCode the pairing PIN, or {@code null} for a normal session
+	 */
 	public static WebsocketComm getInstance(String pairingCode, RemoteIfdConfigManager remoteIfdConfig,
 			HandshakeResultListener handshakeResultListener) {
-		if (instance == null || haveToCreateNewInstance) {
-			synchronized (WebsocketComm.class) {
-				if (instance == null) {
-					instance = new WebsocketComm(pairingCode, remoteIfdConfig, handshakeResultListener);
-					// instance.start();
-				} else if (haveToCreateNewInstance) {
-					if (instance.isRunning())
-						instance.stop();
-					instance = new WebsocketComm(pairingCode, remoteIfdConfig, handshakeResultListener);
-					setHaveToCreateNewInstance(false);
-				}
+		synchronized (WebsocketComm.class) {
+			if (instance == null) {
+				instance = new WebsocketComm(pairingCode, remoteIfdConfig, handshakeResultListener);
+			} else if (haveToCreateNewInstance) {
+				if (instance.isRunning())
+					instance.stop();
+				instance = new WebsocketComm(pairingCode, remoteIfdConfig, handshakeResultListener);
+				setHaveToCreateNewInstance(false);
+			} else if (pairingCode == null && instance.isPairing()) {
+				instance = new WebsocketComm(null, remoteIfdConfig, handshakeResultListener);
 			}
+			return instance;
 		}
-		return instance;
+	}
+
+	/** @return {@code true} if this comm pairs a device, {@code false} if it serves sessions */
+	public boolean isPairing() {
+		return pairingCode != null;
+	}
+
+	/** @return the port the server listens on while it runs, -1 otherwise */
+	public int getLocalPort() {
+		ServerSocket socket = serverSocket;
+		return socket == null || socket.isClosed() ? -1 : socket.getLocalPort();
 	}
 
 	public static void setHaveToCreateNewInstance(boolean haveToCreateNewInstance) {
-		WebsocketComm.haveToCreateNewInstance = haveToCreateNewInstance;
+		synchronized (WebsocketComm.class) {
+			WebsocketComm.haveToCreateNewInstance = haveToCreateNewInstance;
+		}
 	}
 
 	private void getConfigCertOrHash() {
@@ -174,11 +199,12 @@ public class WebsocketComm implements IfdComm, Runnable {
 				this.serverSocket = serverSock;
 
 				while (!Thread.interrupted() && running) {
-					BasicLogger.log("Local server port: " + serverSocket.getLocalPort(), LogLevel.DEBUG,
+					BasicLogger.log("Local server port: " + serverSock.getLocalPort(), LogLevel.DEBUG,
 							new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
 
 					announcer = new Thread(new Announcer(new DefaultAnnouncementMessageBuilder(
-							remoteIfdConfig.getName(), id, serverSocket.getLocalPort(), pairingCode != null)));
+							remoteIfdConfig.getName(), id, serverSock.getLocalPort(), pairingCode != null)),
+							"WebsocketComm-Announcer");
 					announcer.start();
 
 					try (Socket clientSock = serverSock.accept()) {
@@ -189,22 +215,16 @@ public class WebsocketComm implements IfdComm, Runnable {
 							announcer = null;
 						}
 
-						TlsHandshaker handshaker = getHandshaker();
-
-						boolean handshakeResult = handshaker.performHandshake();
-
-						notifyListeners(handshakeResult);
-
-						if (handshakeResult) {
-							handleWebSocketCommunication(handshaker);
-						}
+						serveConnection();
 
 						notifyListenersConnectionClosed();
+					} finally {
+						this.client = null;
+					}
 
-						if (pairingCode != null) {
-//							stop();
-							break;
-						}
+					if (pairingCode != null) {
+						// A pairing serves exactly one connection.
+						break;
 					}
 				}
 			}
@@ -220,6 +240,11 @@ public class WebsocketComm implements IfdComm, Runnable {
 				announcer.interrupt();
 				announcer = null;
 			}
+			// The socket is closed by now. Forgetting it is what lets this comm be started again. A pairing ends
+			// here without stop(), and a socket left in the field would make the next start() fail with an
+			// IllegalStateException in the server thread.
+			serverSocket = null;
+			client = null;
 		}
 	}
 
@@ -242,6 +267,37 @@ public class WebsocketComm implements IfdComm, Runnable {
 			BasicLogger.log("Remote IFD certificate: " + certificate, LogLevel.TRACE,
 					new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
 			return certificate;
+		}
+	}
+
+	/**
+	 * Serves the accepted connection: the TLS handshake, then the WebSocket session. A connection that ends
+	 * unexpectedly (a peer closing after the TLS handshake but before the WebSocket upgrade, a dropped network)
+	 * surfaces as a {@link RuntimeException} from the handshake handler. It ends this connection only. If it
+	 * propagated, it would end the server thread, and the reader would accept no connection until it is started
+	 * again.
+	 */
+	private void serveConnection() {
+		boolean reported = false;
+		try {
+			TlsHandshaker handshaker = getHandshaker();
+
+			boolean handshakeResult = handshaker.performHandshake();
+
+			notifyListeners(handshakeResult);
+			reported = true;
+
+			if (handshakeResult) {
+				handleWebSocketCommunication(handshaker);
+			}
+		} catch (RuntimeException e) {
+			if (running) {
+				BasicLogger.logException("The connection ended unexpectedly: " + e.getMessage(), e, LogLevel.WARN,
+						new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
+			}
+			if (!reported) {
+				notifyListeners(false);
+			}
 		}
 	}
 
