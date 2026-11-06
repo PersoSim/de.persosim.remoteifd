@@ -72,12 +72,16 @@ public class WebsocketProtocolTest {
 
 	/** Shutting down twice, or without a connection ever running, is harmless. */
 	@Test
-	public void testShutdownIsIdempotent() {
+	public void testShutdownIsIdempotent() throws IOException {
+		ByteArrayOutputStream written = new ByteArrayOutputStream();
 		WebSocketProtocol protocol = new WebSocketProtocol(new ByteArrayInputStream(new byte[0]),
-				new ByteArrayOutputStream(), new StatusMessageHandler(null), handshakeNullHandler);
+				written, new StatusMessageHandler(null), handshakeNullHandler);
 
 		protocol.shutdown();
 		protocol.shutdown();
+		protocol.handleConnection();
+
+		assertEquals(0, written.size());
 	}
 
 	/** A handler that answers with the given status message (or none at all). */
