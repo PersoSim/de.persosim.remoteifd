@@ -14,7 +14,6 @@ Require-Bundle:
 Bundle-RequiredExecutionEnvironment: JavaSE-17
 Bundle-Vendor: secunet Security Networks AG
 Import-Package: 
- org.bouncycastle.util.io.pem,
  org.globaltester.cryptoprovider,
  org.json,
  org.osgi.framework
