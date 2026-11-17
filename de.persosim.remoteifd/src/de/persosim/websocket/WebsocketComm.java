@@ -13,6 +13,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateEncodingException;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.bouncycastle.util.io.pem.PemObject;
 import org.bouncycastle.util.io.pem.PemWriter;
@@ -29,7 +30,7 @@ import de.persosim.simulator.preferences.PreferenceConstants;
 import de.persosim.simulator.utils.HexString;
 
 public class WebsocketComm implements IfdComm, Runnable {
-	private static volatile WebsocketComm instance;
+	private static WebsocketComm instance;
 
 	public static final String NAME = PreferenceConstants.PREF_COMM_TYPE_WEBSOCKET;
 	private volatile boolean running = false;
@@ -37,16 +38,16 @@ public class WebsocketComm implements IfdComm, Runnable {
 	/**
 	 * The caller's list ({@link #setListeners(List)}), not copied: a listener registered later
 	 * ({@code IfdConnectorImpl.addListener} adds to this very list) has to be seen here, otherwise a PCSC call is
-	 * answered with {@code IFD_NOT_SUPPORTED}. Volatile, because it is written by the thread that equips this comm
-	 * and read by the one that accepts a connection.
+	 * answered with {@code IFD_NOT_SUPPORTED}. Written by the thread that equips this comm and read by the one that
+	 * accepts a connection.
 	 */
-	private volatile List<PcscListener> listeners;
+	private final AtomicReference<List<PcscListener>> listeners = new AtomicReference<>();
 	private Thread serverThread;
 	/** The connection that is running right now, so {@link #stop()} can end it cleanly; {@code null} if none. */
-	private volatile WebSocketProtocol currentWebSocket;
+	private final AtomicReference<WebSocketProtocol> currentWebSocket = new AtomicReference<>();
 	/** Set while the server thread runs and cleared when it ends, so the same comm can be started again. */
-	private volatile ServerSocket serverSocket;
-	private volatile Socket client;
+	private final AtomicReference<ServerSocket> serverSocket = new AtomicReference<>();
+	private final AtomicReference<Socket> client = new AtomicReference<>();
 	private RemoteIfdConfigManager remoteIfdConfig;
 	private HandshakeResultListener handshakeResultListener;
 	private Thread announcer;
@@ -101,7 +102,7 @@ public class WebsocketComm implements IfdComm, Runnable {
 
 	/** @return the port the server listens on while it runs, -1 otherwise */
 	public int getLocalPort() {
-		ServerSocket socket = serverSocket;
+		ServerSocket socket = serverSocket.get();
 		return socket == null || socket.isClosed() ? -1 : socket.getLocalPort();
 	}
 
@@ -134,7 +135,7 @@ public class WebsocketComm implements IfdComm, Runnable {
 		// First tell the running connection that it is over, then close the socket underneath it: otherwise
 		// its card-status polling thread writes into a dead channel and reports that as a failure (a pairing
 		// session closes right after it succeeded, so that was one error line per successful pairing).
-		WebSocketProtocol websocket = currentWebSocket;
+		WebSocketProtocol websocket = currentWebSocket.get();
 		if (websocket != null) {
 			websocket.shutdown();
 		}
@@ -146,18 +147,18 @@ public class WebsocketComm implements IfdComm, Runnable {
 			announcer = null;
 		}
 		try {
-			if (client != null) {
-				client.close();
-				client = null;
+			Socket clientSocket = client.getAndSet(null);
+			if (clientSocket != null) {
+				clientSocket.close();
 			}
 		} catch (IOException e) {
 			BasicLogger.logException("Exception during closing of the websocket client socket", e, LogLevel.WARN,
 					new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
 		}
 		try {
-			if (serverSocket != null) {
-				serverSocket.close();
-				serverSocket = null;
+			ServerSocket socket = serverSocket.getAndSet(null);
+			if (socket != null) {
+				socket.close();
 			}
 		} catch (IOException e) {
 			BasicLogger.logException("Exception during closing of the websocket comm server socket", e, LogLevel.WARN,
@@ -181,7 +182,7 @@ public class WebsocketComm implements IfdComm, Runnable {
 
 	@Override
 	public void setListeners(List<PcscListener> listeners) {
-		this.listeners = listeners;
+		this.listeners.set(listeners);
 	}
 
 	@Override
@@ -189,37 +190,36 @@ public class WebsocketComm implements IfdComm, Runnable {
 		try {
 			String id = encodeCertificate(remoteIfdConfig.getHostCertificate());
 
-			if (serverSocket != null) {
+			if (serverSocket.get() != null) {
 				throw new IllegalStateException(
 						"Server socket should be null at this point, probably not stopped correctly before resetting");
 			}
 
 			announcer = null;
 			try (ServerSocket serverSock = new ServerSocket(0)) {
-				this.serverSocket = serverSock;
+				serverSocket.set(serverSock);
 
 				while (!Thread.interrupted() && running) {
 					BasicLogger.log("Local server port: " + serverSock.getLocalPort(), LogLevel.DEBUG,
 							new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
 
-					announcer = new Thread(new Announcer(new DefaultAnnouncementMessageBuilder(
+					Thread announcerThread = new Thread(new Announcer(new DefaultAnnouncementMessageBuilder(
 							remoteIfdConfig.getName(), id, serverSock.getLocalPort(), pairingCode != null)),
 							"WebsocketComm-Announcer");
-					announcer.start();
+					announcer = announcerThread;
+					announcerThread.start();
 
 					try (Socket clientSock = serverSock.accept()) {
-						this.client = clientSock;
+						client.set(clientSock);
 
-						if (announcer != null) {
-							announcer.interrupt();
-							announcer = null;
-						}
+						announcerThread.interrupt();
+						announcer = null;
 
 						serveConnection();
 
 						notifyListenersConnectionClosed();
 					} finally {
-						this.client = null;
+						client.set(null);
 					}
 
 					if (pairingCode != null) {
@@ -243,8 +243,8 @@ public class WebsocketComm implements IfdComm, Runnable {
 			// The socket is closed by now. Forgetting it is what lets this comm be started again. A pairing ends
 			// here without stop(), and a socket left in the field would make the next start() fail with an
 			// IllegalStateException in the server thread.
-			serverSocket = null;
-			client = null;
+			serverSocket.set(null);
+			client.set(null);
 		}
 	}
 
@@ -304,12 +304,12 @@ public class WebsocketComm implements IfdComm, Runnable {
 	private void handleWebSocketCommunication(TlsHandshaker handshaker) {
 		WebSocketProtocol websocket = getWebSocketProtocol(handshaker);
 		// Remembered while it runs, so stop() can tell it that this connection is over (see stop()).
-		currentWebSocket = websocket;
+		currentWebSocket.set(websocket);
 		try {
 			websocket.handleConnection();
 		}
 		finally {
-			currentWebSocket = null;
+			currentWebSocket.set(null);
 			handshaker.closeConnection();
 		}
 	}
@@ -317,7 +317,7 @@ public class WebsocketComm implements IfdComm, Runnable {
 	private WebSocketProtocol getWebSocketProtocol(TlsHandshaker handshaker) {
 		InputStream inputStream = handshaker.getInputStream();
 		OutputStream outputStream = handshaker.getOutputStream();
-		DefaultMessageHandler messageHandler = new DefaultMessageHandler(listeners, remoteIfdConfig,
+		DefaultMessageHandler messageHandler = new DefaultMessageHandler(listeners.get(), remoteIfdConfig,
 				handshaker.getClientCertificate());
 		DefaultHandshakeHandler handshakeHandler = new DefaultHandshakeHandler(outputStream,
 				new InputStreamReader(inputStream));
@@ -338,9 +338,9 @@ public class WebsocketComm implements IfdComm, Runnable {
 
 	private TlsHandshaker getHandshaker() {
 		if (pairingCode != null) {
-			return new PairingServer(pairingCode, remoteIfdConfig, client);
+			return new PairingServer(pairingCode, remoteIfdConfig, client.get());
 		} else {
-			return new DefaultHandshaker(remoteIfdConfig, client);
+			return new DefaultHandshaker(remoteIfdConfig, client.get());
 		}
 	}
 
@@ -349,7 +349,7 @@ public class WebsocketComm implements IfdComm, Runnable {
 		if (running) {
 			stop();
 		}
-		listeners = null;
+		listeners.set(null);
 	}
 
 	@Override
