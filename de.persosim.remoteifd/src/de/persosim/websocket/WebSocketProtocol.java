@@ -35,6 +35,7 @@ public class WebSocketProtocol
 	private volatile boolean connectionClosed;
 
 	/** The card-status polling thread of this connection, so {@link #shutdown()} can end it. */
+	@SuppressWarnings("java:S3077") // only the reference is shared
 	private volatile Thread iccPollingThread;
 
 	public WebSocketProtocol(InputStream inputStream, OutputStream outputStream, MessageHandler messageHandler, HandshakeHandler handshakeHandler)
