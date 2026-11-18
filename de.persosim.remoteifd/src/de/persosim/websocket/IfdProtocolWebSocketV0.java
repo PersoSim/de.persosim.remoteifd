@@ -1,8 +1,8 @@
 package de.persosim.websocket;
 
+import java.security.SecureRandom;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.concurrent.ThreadLocalRandom;
 
 import org.globaltester.logging.BasicLogger;
 import org.globaltester.logging.tags.LogLevel;
@@ -23,6 +23,7 @@ public class IfdProtocolWebSocketV0 implements IfdProtocolWebSocket
 	public static final String IDENTIFIER = "IFDInterface_WebSocket_v0";
 
 	private static final String SLOT_HANDLE_CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvw0123456789";
+	private static final SecureRandom RANDOM = new SecureRandom();
 
 	String slotName = "PersoSim Slot 1";
 	String slotHandle = null;
@@ -261,7 +262,7 @@ public class IfdProtocolWebSocketV0 implements IfdProtocolWebSocket
 	{
 		StringBuilder builder = new StringBuilder();
 		for (int i = 0; i < length; i++) {
-			builder.append(SLOT_HANDLE_CHARACTERS.charAt(ThreadLocalRandom.current().nextInt(SLOT_HANDLE_CHARACTERS.length())));
+			builder.append(SLOT_HANDLE_CHARACTERS.charAt(RANDOM.nextInt(SLOT_HANDLE_CHARACTERS.length())));
 		}
 		return builder.toString();
 	}
