@@ -29,7 +29,7 @@ public class Activator implements BundleActivator {
 	@Override
 	public void start(BundleContext bundleContext) throws Exception {
 		BasicLogger.log("START Activator Remote IFD UI", LogLevel.TRACE, new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.SYSTEM_TAG_ID));
-		Activator.context = bundleContext;
+		setContext(bundleContext);
 
 		provider = type -> {
 		    if ("WEBSOCKET".equals(type) || type == null) {
@@ -46,9 +46,13 @@ public class Activator implements BundleActivator {
 
 	@Override
 	public void stop(BundleContext bundleContext) throws Exception {
-		Activator.context = null;
+		setContext(null);
 
 		CommManager.removeCommProvider(provider);
+	}
+
+	private static void setContext(BundleContext bundleContext) {
+		context = bundleContext;
 	}
 
 	/**
