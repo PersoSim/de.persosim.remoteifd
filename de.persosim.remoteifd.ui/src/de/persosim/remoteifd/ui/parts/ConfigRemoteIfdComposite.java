@@ -731,7 +731,7 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 		try (InputStream in = URI.create(location).toURL().openStream()) {
 			return new ImageData(in);
 		} catch (IOException | IllegalArgumentException | SWTException e) {
-			BasicLogger.log("Trash can icon " + location + " not available: " + e.getMessage(), LogLevel.DEBUG);
+			BasicLogger.logException("Trash can icon " + location + " not available", e, LogLevel.DEBUG);
 			return null;
 		}
 	}
