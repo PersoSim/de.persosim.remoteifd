@@ -19,6 +19,8 @@ import de.persosim.simulator.utils.Utils;
 
 public class IfdProtocolWebSocketV0 implements IfdProtocolWebSocket
 {
+	private static final String INPUT_DATA = "InputData";
+
 
 	public static final String IDENTIFIER = "IFDInterface_WebSocket_v0";
 
@@ -109,8 +111,8 @@ public class IfdProtocolWebSocketV0 implements IfdProtocolWebSocket
 				response.put(CONTEXT_HANDLE, ctxProvider.getContextHandle());
 				response.put(SLOT_HANDLE, this.slotHandle);
 
-				BasicLogger.log("EstablishPace InputMessage: " + jsonMessage.getString("InputData"), LogLevel.TRACE, new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
-				byte[] pcscPerformEstablishPaceChannel = ctxProvider.pcscPerformEstablishPaceChannel(HexString.toByteArray(jsonMessage.getString("InputData")));
+				BasicLogger.log("EstablishPace InputMessage: " + jsonMessage.getString(INPUT_DATA), LogLevel.TRACE, new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
+				byte[] pcscPerformEstablishPaceChannel = ctxProvider.pcscPerformEstablishPaceChannel(HexString.toByteArray(jsonMessage.getString(INPUT_DATA)));
 
 				if (pcscPerformEstablishPaceChannel == null) {
 					setErrorResult(response, Tr03112codes.TERMINAL_RESULT_TERMINAL_ACCESS_ERROR);
@@ -147,7 +149,7 @@ public class IfdProtocolWebSocketV0 implements IfdProtocolWebSocket
 				response.put(CONTEXT_HANDLE, ctxProvider.getContextHandle());
 				response.put(SLOT_HANDLE, this.slotHandle);
 
-				response.put("OutputData", HexString.encode(ctxProvider.pcscPerformModifyPin(HexString.toByteArray(jsonMessage.getString("InputData")))));
+				response.put("OutputData", HexString.encode(ctxProvider.pcscPerformModifyPin(HexString.toByteArray(jsonMessage.getString(INPUT_DATA)))));
 
 				setOkResult(response);
 
