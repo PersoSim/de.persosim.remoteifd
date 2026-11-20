@@ -274,6 +274,7 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 	}
 
 
+	@SuppressWarnings("java:S1166") // the host name is only displayed
 	private void createContents(Composite container) {
 		certificatesTable = new Table(container, SWT.MULTI | SWT.BORDER | SWT.V_SCROLL | SWT.H_SCROLL);
 		GridData layoutData = new GridData();

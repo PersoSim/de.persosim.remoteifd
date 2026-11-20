@@ -116,6 +116,7 @@ public class EclipseRemoteIfdConfigManager implements RemoteIfdConfigManager
 	}
 
 	@Override
+	@SuppressWarnings("java:S1166") // an unusable certificate is ignored
 	public Map<Certificate, String> getPairedCertificates()
 	{
 		HashMap<Certificate, String> retVal = new HashMap<>();
@@ -175,6 +176,7 @@ public class EclipseRemoteIfdConfigManager implements RemoteIfdConfigManager
 		storeToPrefs(certificates);
 	}
 
+	@SuppressWarnings("java:S1166") // an unusable certificate is ignored
 	private void storeToPrefs(Map<Certificate, String> data)
 	{
 		JSONObject jsonData = new JSONObject();
@@ -194,6 +196,7 @@ public class EclipseRemoteIfdConfigManager implements RemoteIfdConfigManager
 	}
 
 	@Override
+	@SuppressWarnings("java:S1166") // the host name is only displayed
 	public String getName()
 	{
 		String retVal = PersoSimPreferenceManager.getPreference(PreferenceConstants.READER_NAME_PREFERENCE);

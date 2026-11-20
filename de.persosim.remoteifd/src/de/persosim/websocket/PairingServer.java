@@ -120,6 +120,7 @@ public class PairingServer implements TlsHandshaker
 	}
 
 	@Override
+	@SuppressWarnings("java:S1166") // the other side closed the connection
 	public void closeConnection()
 	{
 		try {
