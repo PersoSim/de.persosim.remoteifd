@@ -59,6 +59,7 @@ public class DefaultHandshakeHandler extends HandshakeHandler
 	}
 
 	@Override
+	@SuppressWarnings("java:S4790") // the WebSocket handshake uses SHA-1 (RFC 6455)
 	public boolean handle()
 	{
 

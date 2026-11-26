@@ -274,6 +274,7 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 	}
 
 
+	@SuppressWarnings("java:S1166") // the host name is only displayed
 	private void createContents(Composite container) {
 		certificatesTable = new Table(container, SWT.MULTI | SWT.BORDER | SWT.V_SCROLL | SWT.H_SCROLL);
 		GridData layoutData = new GridData();
@@ -731,7 +732,7 @@ public class ConfigRemoteIfdComposite extends Composite implements ValidatedConf
 		try (InputStream in = URI.create(location).toURL().openStream()) {
 			return new ImageData(in);
 		} catch (IOException | IllegalArgumentException | SWTException e) {
-			BasicLogger.log("Trash can icon " + location + " not available: " + e.getMessage(), LogLevel.DEBUG);
+			BasicLogger.logException("Trash can icon " + location + " not available", e, LogLevel.DEBUG);
 			return null;
 		}
 	}

@@ -1,8 +1,8 @@
 package de.persosim.websocket;
 
+import java.security.SecureRandom;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.concurrent.ThreadLocalRandom;
 
 import org.globaltester.logging.BasicLogger;
 import org.globaltester.logging.tags.LogLevel;
@@ -19,10 +19,13 @@ import de.persosim.simulator.utils.Utils;
 
 public class IfdProtocolWebSocketV0 implements IfdProtocolWebSocket
 {
+	private static final String INPUT_DATA = "InputData";
+
 
 	public static final String IDENTIFIER = "IFDInterface_WebSocket_v0";
 
 	private static final String SLOT_HANDLE_CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvw0123456789";
+	private static final SecureRandom RANDOM = new SecureRandom();
 
 	String slotName = "PersoSim Slot 1";
 	String slotHandle = null;
@@ -108,8 +111,8 @@ public class IfdProtocolWebSocketV0 implements IfdProtocolWebSocket
 				response.put(CONTEXT_HANDLE, ctxProvider.getContextHandle());
 				response.put(SLOT_HANDLE, this.slotHandle);
 
-				BasicLogger.log("EstablishPace InputMessage: " + jsonMessage.getString("InputData"), LogLevel.TRACE, new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
-				byte[] pcscPerformEstablishPaceChannel = ctxProvider.pcscPerformEstablishPaceChannel(HexString.toByteArray(jsonMessage.getString("InputData")));
+				BasicLogger.log("EstablishPace InputMessage: " + jsonMessage.getString(INPUT_DATA), LogLevel.TRACE, new LogTag(BasicLogger.LOG_TAG_TAG_ID, PersoSimLogTags.REMOTE_IFD_TAG_ID));
+				byte[] pcscPerformEstablishPaceChannel = ctxProvider.pcscPerformEstablishPaceChannel(HexString.toByteArray(jsonMessage.getString(INPUT_DATA)));
 
 				if (pcscPerformEstablishPaceChannel == null) {
 					setErrorResult(response, Tr03112codes.TERMINAL_RESULT_TERMINAL_ACCESS_ERROR);
@@ -146,7 +149,7 @@ public class IfdProtocolWebSocketV0 implements IfdProtocolWebSocket
 				response.put(CONTEXT_HANDLE, ctxProvider.getContextHandle());
 				response.put(SLOT_HANDLE, this.slotHandle);
 
-				response.put("OutputData", HexString.encode(ctxProvider.pcscPerformModifyPin(HexString.toByteArray(jsonMessage.getString("InputData")))));
+				response.put("OutputData", HexString.encode(ctxProvider.pcscPerformModifyPin(HexString.toByteArray(jsonMessage.getString(INPUT_DATA)))));
 
 				setOkResult(response);
 
@@ -261,7 +264,7 @@ public class IfdProtocolWebSocketV0 implements IfdProtocolWebSocket
 	{
 		StringBuilder builder = new StringBuilder();
 		for (int i = 0; i < length; i++) {
-			builder.append(SLOT_HANDLE_CHARACTERS.charAt(ThreadLocalRandom.current().nextInt(SLOT_HANDLE_CHARACTERS.length())));
+			builder.append(SLOT_HANDLE_CHARACTERS.charAt(RANDOM.nextInt(SLOT_HANDLE_CHARACTERS.length())));
 		}
 		return builder.toString();
 	}
