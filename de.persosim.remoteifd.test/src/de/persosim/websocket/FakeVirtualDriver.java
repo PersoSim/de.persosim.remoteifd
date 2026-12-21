@@ -14,9 +14,13 @@ import de.persosim.driver.connector.UnsignedInteger;
 import de.persosim.driver.connector.VirtualDriverComm;
 
 /**
- * The native PC/SC driver as {@code VirtualDriverComm} sees it, on {@link VirtualDriverComm#DEFAULT_PORT}: it
- * answers the opening and the closing handshake and counts the connections that are open after a completed opening
- * handshake (one per running Virtual PCSC Driver comm). It sends no PC/SC call.
+ * The native PC/SC driver as {@code VirtualDriverComm} sees it: it answers the opening and the closing handshake and
+ * counts the connections that are open after a completed opening handshake (one per running Virtual PCSC Driver comm).
+ * It sends no PC/SC call.
+ * <p>
+ * The real driver listens on {@link VirtualDriverComm#DEFAULT_PORT} (5678). The fake one listens on a free port
+ * ({@link #port()}), since 5678 may be held by an installed Virtual PCSC Driver or by a test running in parallel. The
+ * test has to give the application a comm for that port.
  */
 public class FakeVirtualDriver implements AutoCloseable {
 
@@ -25,10 +29,15 @@ public class FakeVirtualDriver implements AutoCloseable {
 	private final Thread acceptor;
 
 	public FakeVirtualDriver() throws IOException {
-		server = new ServerSocket(VirtualDriverComm.DEFAULT_PORT);
+		server = new ServerSocket(0);
 		acceptor = new Thread(this::accept, "FakeVirtualDriver");
 		acceptor.setDaemon(true);
 		acceptor.start();
+	}
+
+	/** @return the port the fake driver listens on */
+	public int port() {
+		return server.getLocalPort();
 	}
 
 	/** @return how many connections completed the opening handshake and are still open */

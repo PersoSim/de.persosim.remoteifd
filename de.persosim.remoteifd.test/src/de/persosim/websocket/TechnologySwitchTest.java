@@ -4,9 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import java.io.IOException;
 import java.lang.reflect.Field;
-import java.net.ServerSocket;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -31,6 +29,7 @@ import de.persosim.driver.connector.CommProvider;
 import de.persosim.driver.connector.DriverConnectorFactoryImpl;
 import de.persosim.driver.connector.IfdComm;
 import de.persosim.driver.connector.VirtualDriverComm;
+import de.persosim.driver.connector.exceptions.IfdCreationException;
 import de.persosim.driver.connector.ui.parts.ReaderPart;
 import de.persosim.simulator.preferences.PreferenceConstants;
 import de.persosim.simulator.preferences.PreferenceConstants.ReaderType;
@@ -67,6 +66,7 @@ public class TechnologySwitchTest {
 	private InMemoryRemoteIfdConfig config;
 	private RemoteIfdPhone phone;
 	private FakeVirtualDriver driver;
+	private CommProvider virtualDriverProvider;
 	private CommProvider remoteIfdProvider;
 	private CommProvider externalProvider;
 	private Shell shell;
@@ -99,11 +99,10 @@ public class TechnologySwitchTest {
 
 	@Before
 	public void setUp() throws Exception {
-		assumeDriverPortFree();
+		driver = new FakeVirtualDriver();
 		UNCAUGHT.clear();
 		config = new InMemoryRemoteIfdConfig();
 		phone = new RemoteIfdPhone();
-		driver = new FakeVirtualDriver();
 
 		// What the bundle activators register: the Remote IFD session comm, and the two external readers.
 		remoteIfdProvider = type -> REMOTE_IFD.equals(type) || type == null
@@ -117,6 +116,13 @@ public class TechnologySwitchTest {
 		};
 		CommManager.addCommProvider(remoteIfdProvider);
 		CommManager.addCommProvider(externalProvider);
+		// The application reaches the native driver on VirtualDriverComm.DEFAULT_PORT (5678), the correct port outside
+		// tests. The test does not use it: an installed Virtual PCSC Driver (on Windows) or the tests of
+		// de.persosim.driver.connector.test running in a parallel build may hold it. The fake driver listens on a free
+		// port instead, and this provider hands out the comm for that port. It has to come before the provider of
+		// CommManager itself, which always uses 5678.
+		virtualDriverProvider = type -> VIRTUAL_PCSC.equals(type) || type == null ? virtualDriverComm() : null;
+		addCommProviderFirst(virtualDriverProvider);
 		// A fresh session comm, as after an application start.
 		WebsocketComm.setHaveToCreateNewInstance(true);
 		WebsocketComm.getInstance(null, config, null);
@@ -152,6 +158,7 @@ public class TechnologySwitchTest {
 		if (dialogGuard != null) {
 			display.removeFilter(SWT.Show, dialogGuard);
 		}
+		CommManager.removeCommProvider(virtualDriverProvider);
 		CommManager.removeCommProvider(remoteIfdProvider);
 		CommManager.removeCommProvider(externalProvider);
 		WebsocketComm current = WebsocketComm.getInstance(null, config, null);
@@ -165,12 +172,20 @@ public class TechnologySwitchTest {
 		assertEquals("a dialog appeared", List.of(), dialogs);
 	}
 
-	private static void assumeDriverPortFree() {
-		try (ServerSocket probe = new ServerSocket(VirtualDriverComm.DEFAULT_PORT)) {
-			Assume.assumeTrue(probe.isBound());
-		} catch (IOException e) {
-			Assume.assumeNoException("port " + VirtualDriverComm.DEFAULT_PORT + " is in use here", e);
+	private IfdComm virtualDriverComm() {
+		try {
+			return new VirtualDriverComm(VirtualDriverComm.DEFAULT_HOST, driver.port());
+		} catch (IfdCreationException e) {
+			throw new IllegalStateException("no Virtual PCSC Driver comm for the fake driver", e);
 		}
+	}
+
+	/** CommManager asks its providers in order and offers no way to add one in front. */
+	@SuppressWarnings("unchecked")
+	private static void addCommProviderFirst(CommProvider provider) throws ReflectiveOperationException {
+		Field field = CommManager.class.getDeclaredField("providers");
+		field.setAccessible(true);
+		((List<CommProvider>) field.get(null)).add(0, provider);
 	}
 
 	// --- what the application does ---------------------------------------------------------------------------
